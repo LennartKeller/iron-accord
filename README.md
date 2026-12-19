@@ -19,6 +19,15 @@ small group, recalculating after each shot. Select it for an AI seat in **New**;
 the **Commander Wars** option remains available with its existing policy. See
 [coordination scope and validation](docs/coordinated-ai.md).
 
+## Sharing a tablet
+
+Choose **New**, a two-player map and two human seats. **Pass & play** hides
+the board after End turn until the next player taps **Reveal my turn**.
+Incoming fire lists damage from enemy attacks and shows the firing unit and
+terrain when visible. Tap a row to locate the numbered impact site. The hit
+count reopens the report until your turn ends. Numbers mark the original
+tiles even if the surviving units move.
+
 ## The core idea
 
 Commander Wars keeps its game *content* — units, COs, weapons and damage

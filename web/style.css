@@ -300,3 +300,36 @@ select, .setup input {
 }
 .map-preview--ready { opacity: 1; }
 .menu-icon--action { width: 24px; height: 24px; }
+
+#passOption, #strikes button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 14px;
+  background: #202c39;
+  border: 1px solid #384b5e;
+  border-radius: 12px;
+  cursor: pointer;
+}
+#cfgPass { width: 21px; height: 21px; accent-color: #67bfff; }
+#pass::backdrop { background: #0d1117; backdrop-filter: none; }
+#pass { text-align: center; padding: 32px 16px; border-top: 5px solid var(--seat); }
+#pass small { letter-spacing: .16em; font-weight: 700; color: #afc1d4; }
+#pass h2 { font-size: clamp(24px, 5vw, 36px); margin: 8px 0 24px; }
+#ready { min-height: 52px; width: min(280px, 100%); font-size: 17px; }
+#hits, #strikes strong { color: #ffb59e; white-space: nowrap; }
+#hits { background: #49261f; border-color: #a55038; }
+#report p { margin: 12px 16px; color: #afc1d4; }
+#strikes { display: grid; gap: 8px; padding: 0 12px 14px; }
+#strikes button { color: inherit; font: inherit; text-align: left; font-weight: 600; }
+#strikes button:active { background: #364d64; }
+#strikes b {
+  border-radius: 50%; background: #9b3024; color: white; border: 1px solid #ffd2ae;
+  min-width: 26px; line-height: 24px; text-align: center;
+}
+#strikes small { display: block; color: #bfcedd; font-size: 13px; font-weight: 400; }
+#strikes strong { margin-left: auto; }
+@media (min-width: 740px) and (pointer: coarse) {
+  .bar .chip, .picker__head .chip { min-height: 44px; min-width: 44px; }
+}

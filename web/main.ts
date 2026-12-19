@@ -1,5 +1,5 @@
 import { TacticalPanel } from '../src/ui/tactical-panel.ts';
-import { createSave, readSave, writeSave, restoreSave, type SavedGame } from '../src/game/save.ts';
+import { createSave, readSave, writeSave, restoreSave, type SavedGame, type Strike } from '../src/game/save.ts';
 import { captureFeedback } from '../src/ui/action-feedback.ts';
 import { SpriteStore } from '../src/render/sprites.ts';
 import { SceneRenderer } from '../src/render/renderer.ts';
@@ -144,6 +144,10 @@ function autosave(): void {
   if (!autosaveAllowed || !game || !scene || !config || !rng || sceneLoading) return;
   try {
     const saved = createSave(game, scene, config, rng, currentMapId);
+    if (sharedGame()) {
+      saved.reports = reports;
+      saved.passing = pass.open;
+    }
     saved.agentStates = Object.fromEntries([...agents].flatMap(([seat, entry]) =>
       entry.agent instanceof NormalAi || entry.agent instanceof CoordinatedAi
         ? [[seat, { key: entry.key, state: entry.agent.saveState() }]] : []));
@@ -581,6 +585,65 @@ function renderHud(): void {
   turnEl.replaceChildren(day, ...seats);
 }
 
+const pass = $<HTMLDialogElement>('#pass');
+const report = $<HTMLDialogElement>('#report');
+let reports: Strike[][] = [[], []];
+
+function sharedGame() {
+  return config?.seats.length === 2 && config.seats.every(s => s.controller === 'human');
+}
+
+function coverBoard() {
+  if (!game || game.over || !sharedGame() || !config?.passDevice) return;
+  const seat = game.currentPlayerIndex;
+  $('#passDay').textContent = 'DAY ' + game.day;
+  $('#recipient').textContent = 'Pass to Player ' + (seat + 1);
+  pass.style.setProperty('--seat', seatColor(seat));
+  renderer.camera.fit(renderer.worldWidth, renderer.worldHeight);
+  pass.showModal();
+}
+
+pass.oncancel = event => event.preventDefault();
+$('#ready').onclick = () => {
+  pass.close();
+  autosave();
+  if (renderer.impacts.length) report.showModal();
+};
+$('#hits').onclick = () => report.showModal();
+$('#reviewDone').onclick = () => report.close();
+
+function syncReport() {
+  const hits = game && sharedGame() ? reports[game.currentPlayerIndex] : [];
+  $('#hits').hidden = !hits.length;
+  $('#hits').textContent = hits.length + (hits.length === 1 ? ' hit' : ' hits');
+  renderer.impacts = [];
+  $('#strikes').replaceChildren(...hits.map(hit => {
+    const { x, y } = hit;
+    let index = renderer.impacts.findIndex(p => p.x === x && p.y === y);
+    if (index < 0) index = renderer.impacts.push({ x, y }) - 1;
+    const row = document.createElement('button');
+    const badge = document.createElement('b');
+    badge.textContent = String(index + 1);
+    const description = document.createElement('span');
+    const source = document.createElement('small');
+    source.textContent = hit.source;
+    description.append(hit.target + ' · ' + (x + 1) + ', ' + (y + 1), source);
+    const damage = document.createElement('strong');
+    damage.textContent = hit.destroyed ? 'Destroyed' : '−' + hit.loss + ' HP';
+    row.append(badge, description, damage);
+    row.onclick = () => {
+      report.close();
+      renderer.camera.x = x * 16 + 8;
+      renderer.camera.y = y * 16 + 8;
+      renderer.camera.clampTo(renderer.worldWidth, renderer.worldHeight);
+      renderer.addEffect(x, y, damage.textContent!, '#ff9988', 0);
+      syncTurn();
+      requestRender();
+    };
+    return row;
+  }));
+}
+
 const turnToast = $('#turnToast');
 let announcedTurn = '';
 
@@ -628,6 +691,7 @@ function syncTurn(): void {
   if (turnKey !== undoTurn) {
     const started = undoTurn !== '' && undoTurn.startsWith(`${sceneLoadVersion}:`);
     undoTurn = turnKey;
+    syncReport();
     resetUndo();
     if (started && !currentSeatIsAI() && !game.over) sound.play('player_turn.wav');
   }
@@ -1273,7 +1337,23 @@ function onTap(screenX: number, screenY: number): void {
       battleAnchor = renderer.camera.screenToWorld(screenX, screenY);
       tacticalPanel.showBattle(game, actor, from, hit, () => {
         if (game !== attackingGame || !game.canControl(attackingUnit) || renderer.isAnimating) return;
-        presentAction(attackingUnit, from, () => game!.attack(attackingUnit, from, hit));
+        const victim = game.unitAt(hit.x, hit.y);
+        const hp = victim?.getHp() ?? 0;
+        const fired = presentAction(attackingUnit, from, () => attackingGame.attack(attackingUnit, from, hit));
+        if (fired && sharedGame() && victim && victim.getHp() < hp) {
+          const owner = victim.getOwner();
+          const visible = attackingGame.map.units.includes(attackingUnit)
+            && unitVisibleToViewer(attackingUnit, owner);
+          const terrain = attackingGame.map.getTerrain(from.x, from.y);
+          reports[owner.getPlayerID()].push({
+            x: hit.x, y: hit.y, target: displayName(victim.getUnitID()),
+            source: visible
+              ? displayName(attackingUnit.getUnitID()) + ' from ' + displayName(terrain.getTerrainID())
+              : 'Hidden attacker',
+            loss: Math.round((hp - Math.max(0, victim.getHp())) * 10) / 10,
+            destroyed: victim.getHp() <= 0,
+          });
+        }
         afterTurnAction();
       }, () => {
         tacticalPanel.hide();
@@ -1366,7 +1446,9 @@ endTurnButton.addEventListener('click', () => {
   // Before the turn changes hands, not after: a half-entered unload must put
   // its transport back first, so end-of-turn hooks see it where it really is.
   resetInteraction();
+  if (game && sharedGame()) reports[game.currentPlayerIndex] = [];
   game?.endTurn();
+  coverBoard();
   afterTurnAction();
 });
 
@@ -1374,6 +1456,7 @@ nextUnitButton.addEventListener('click', cycleToNextUnit);
 observerButton.addEventListener('click', cycleObserver);
 
 window.addEventListener('keydown', event => {
+  if (pass.open || report.open) return;
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
   const dialogOpen = picker.open || setup.open || settingsDialog.open;
   if (!typing && !dialogOpen && !event.repeat && !event.altKey
@@ -1442,6 +1525,7 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
     await renderer.load(loadedScene);
     if (version !== sceneLoadVersion) return;
     bannerEl.hidden = true;
+    reports = saved?.reports ?? [[], []];
     resetInteraction();
 
     if (registry) {
@@ -1451,6 +1535,7 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
         { victoryRules: config.victoryRules });
       if (saved && rng) {
         restoreSave(game, rng, saved);
+        if (saved.passing === true) coverBoard();
         for (const [seat, value] of Object.entries(saved.agentStates ?? {})) {
           const entry = value as { key?: string; state?: unknown };
           if (!entry || entry.key !== config.seats[Number(seat)]?.agent) continue;
@@ -1672,6 +1757,8 @@ async function openSetup(entry: IndexEntry): Promise<void> {
   ($('#cfgUnitLimit') as HTMLInputElement).value = String(draft.unitLimit);
   ($('#cfgIncome') as HTMLSelectElement).value = String(draft.fundsModifier);
   updateRuleHints();
+  $('#passOption').hidden = draft.seats.length !== 2;
+  $<HTMLInputElement>('#cfgPass').checked = config?.passDevice ?? true;
   renderSeats(draft, scene);
   renderVictoryRules(draft, scene);
   setupDraft = draft;
@@ -1835,6 +1922,7 @@ function renderSeats(draft: GameConfig, scene: Scene): void {
     opponent.hidden = seat.controller !== 'ai';
     controlCell.append(select(['human', 'ai'], seat.controller, value => {
       seat.controller = value as SeatController;
+      $('#passOption').hidden = draft.seats.length !== 2 || draft.seats.some(s => s.controller === 'ai');
       opponent.hidden = seat.controller !== 'ai';
     }, { human: 'Human', ai: 'Computer' }), opponent);
 
@@ -1890,6 +1978,7 @@ for (const id of ['#cfgFunds', '#cfgUnitLimit']) {
 }
 $('#setupStart').addEventListener('click', () => {
   if (!setupDraft || !pendingMap) return;
+  setupDraft.passDevice = $<HTMLInputElement>('#cfgPass').checked;
   setupDraft.fog = ($('#cfgFog') as HTMLSelectElement).value as GameConfig['fog'];
   setupDraft.startingFunds = readClamped('#cfgFunds', LIMITS.startingFunds);
   setupDraft.unitLimit = readClamped('#cfgUnitLimit', LIMITS.unitLimit);

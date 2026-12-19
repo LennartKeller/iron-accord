@@ -278,6 +278,24 @@ export class SceneRenderer {
     this.drawPath(ctx);
     if (this.showGrid) this.drawGrid(ctx, scene);
     this.drawSelection(ctx);
+    this.impacts.forEach(({ x, y }, index) => {
+      const size = Math.min(7, 11 / this.camera.scale);
+      ctx.save();
+      ctx.translate(x * TILE_SIZE + size, y * TILE_SIZE + size);
+      ctx.beginPath();
+      ctx.arc(0, 0, size, 0, Math.PI * 2);
+      ctx.fillStyle = '#9b3024';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd2ae';
+      ctx.lineWidth = size / 7;
+      ctx.stroke();
+      ctx.fillStyle = 'white';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold ' + size * 1.25 + 'px system-ui';
+      ctx.fillText(String(index + 1), 0, 0, size * 1.6);
+      ctx.restore();
+    });
     this.drawEffects(ctx, scene);
 
     ctx.restore();
@@ -318,6 +336,7 @@ export class SceneRenderer {
    * a newly built unit type is not in the scene's palette at all, and deriving
    * ids from it left anything not already on the map invisible.
    */
+  impacts: { x: number; y: number }[] = [];
   liveUnits: LiveUnit[] | null = null;
 
   private drawUnits(ctx: CanvasRenderingContext2D, scene: Scene): void {

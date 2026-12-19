@@ -139,6 +139,19 @@ test('start, move, preview, fire, and resume the committed match', async ({ page
   await page.reload();
   await expect(page.locator('#turn')).toContainText('P2');
   expect((await savedGame(page)).state).toEqual(ended.state);
+  await expect(page.locator('#recipient')).toHaveText('Pass to Player 2');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pass')).toBeVisible();
+  await page.locator('#ready').click();
+  await expect(page.locator('#strikes')).toContainText('Infantry from Plains');
+  await page.locator('#strikes button').click();
+  await expect(page.locator('#report')).toBeHidden();
+  await page.locator('#hits').click();
+  await page.locator('#reviewDone').click();
+  await page.locator('#endturn').click();
+  await page.locator('#ready').click();
+  await expect(page.locator('#hits')).toBeHidden();
+  expect((await savedGame(page)).reports).toEqual([[], []]);
   expect(errors).toEqual([]);
 });
 

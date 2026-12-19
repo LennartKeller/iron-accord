@@ -5,7 +5,17 @@ import type { Game } from './game.ts';
 import { restore, snapshot, type GameState } from './snapshot.ts';
 
 export const SAVE_KEY = 'iron-accord.autosave.v1';
+export interface Strike {
+  x: number;
+  y: number;
+  target: string;
+  source: string;
+  loss: number;
+  destroyed: boolean;
+}
 export interface SavedGame {
+  reports?: Strike[][];
+  passing?: boolean;
   version: 1;
   mapId: string;
   scene: Scene;
@@ -46,6 +56,10 @@ export function isSavedGame(value: unknown): value is SavedGame {
     || !array(s.players, p => object(p) && fields(p, ['army', 'color', 'colorTable'], string) && integer(p.team) && number(p.funds))
     || s.players.length < 1 || s.players.length > 16
     || !fields(s, ['spriteIds', 'terrainIds', 'tables'], v => array(v, string)) || !s.terrainIds.length) return false;
+  if (value.reports !== undefined && (!array(value.reports, list => array(list, hit =>
+    object(hit) && integer(hit.x, 0, s.width - 1) && integer(hit.y, 0, s.height - 1)
+    && string(hit.target) && string(hit.source) && number(hit.loss) && bool(hit.destroyed)))
+    || value.reports.length !== 2)) return false;
   const seats = s.players.length;
   const owner = (v: unknown) => integer(v, 0, seats - 1);
   const point = (v: any) => object(v) && integer(v.x, 0, s.width - 1) && integer(v.y, 0, s.height - 1);

@@ -33,7 +33,8 @@
     <button id="newgame" class="chip" type="button">New</button>
     <span id="title" class="title">loading…</span>
     <span id="saveIndicator" class="muted" hidden aria-live="polite"></span>
-    <button id="settings" class="chip" type="button">⚙</button>
+    <button id="hits" class="chip" hidden></button>
+    <button id="settings" aria-label="Settings" class="chip" type="button">⚙</button>
   </header>
 
   <!-- Anchored context menu for unit actions and production. -->
@@ -57,6 +58,18 @@
     <button id="endturn" class="chip chip--primary" type="button" hidden>End turn</button>
     <button id="fit" class="chip" type="button">Fit</button>
   </footer>
+
+  <dialog id="pass" aria-labelledby="recipient">
+    <small id="passDay"></small>
+    <h2 id="recipient"></h2>
+    <button class="chip chip--primary" id="ready">Reveal my turn</button>
+  </dialog>
+  <dialog id="report" aria-labelledby="reportTitle">
+    <div class="picker__head"><strong id="reportTitle">Incoming fire</strong>
+      <span class="spacer"></span><button class="chip" id="reviewDone">Close</button></div>
+    <p>Tap an attack to locate it on the map.</p>
+    <div id="strikes"></div>
+  </dialog>
 
   <dialog id="settingsDialog">
     <div class="picker__head"><strong>Settings</strong><span class="spacer"></span>
@@ -108,6 +121,8 @@
     </div>
     <div class="setup">
       <p class="settings__note">Starting a new match replaces the saved match on this device.</p>
+      <label id="passOption"><input type="checkbox" id="cfgPass" checked />
+        Pass &amp; play · Hide the board between turns</label>
       <div class="setup__row">
         <label>Fog
           <select id="cfgFog">

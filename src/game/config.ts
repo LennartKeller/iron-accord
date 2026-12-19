@@ -12,6 +12,7 @@ export interface SeatConfig {
 }
 
 export interface GameConfig {
+  passDevice?: boolean;
   fog: 'off' | 'war' | 'shroud';
   /**
    * Funds each player starts with. Advance Wars starts at 0 and pays the first
