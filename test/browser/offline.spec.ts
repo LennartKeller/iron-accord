@@ -1,3 +1,4 @@
+import { openTool } from './controls.ts';
 import { expect, test as base } from '@playwright/test';
 import { preview } from 'vite';
 import { SAVE_KEY, type SavedGame } from '../../src/game/save.ts';
@@ -75,6 +76,10 @@ test('first installation can relaunch, play and resume offline without touching 
   await expect(next.locator('#endturn')).toBeEnabled();
   const save = () => next.evaluate(key => JSON.parse(localStorage.getItem(key)!) as SavedGame, SAVE_KEY);
   expect((await save()).mapId).toBe(DEFAULT_MAP_ID);
+  await openTool(next, 'pick');
+  await expect(next.locator('#list .map-choice')).toHaveCount(STARTER_MAPS.length);
+  await expect(next.locator('#list .map-choice').first().locator('.map-preview--art')).toBeVisible();
+  await next.locator('#close').click();
   await next.locator('#endturn').click();
   await expect.poll(async () => (await save()).state.currentPlayerIndex).toBe(1);
   const before = await save();
@@ -82,7 +87,7 @@ test('first installation can relaunch, play and resume offline without touching 
   await expect(next.locator('#endturn')).toBeVisible();
   await expect(next.locator('#endturn')).toBeEnabled();
   expect((await save()).state).toEqual(before.state);
-  await next.locator('#libraryOpen').click();
+  await openTool(next, 'libraryOpen');
   await next.locator('#replayOpen').click();
   await next.locator('#nextOrder').click();
   await expect(next.locator('#replayDay')).toHaveText('Day 1 · P2');

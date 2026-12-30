@@ -1,3 +1,4 @@
+import { insignia } from '../src/ui/visuals.ts';
 import { sceneConfig, sanitizeConfig, LIMITS, type GameConfig, type SeatConfig, type SeatController } from '../src/game/config.ts';
 import { gameMapFromScene } from '../src/game/fromscene.ts';
 import { describeVictoryRules, type VictoryRuleInfo } from '../src/game/victory.ts';
@@ -228,9 +229,7 @@ function renderSeats(draft: GameConfig, scene: Scene): void {
     const row = document.createElement('tr');
 
     const seatCell = document.createElement('td');
-    const dot = document.createElement('span');
-    dot.className = 'seat-dot';
-    dot.style.background = scene.players[index].color;
+    const dot = insignia(index, scene.players[index].color);
     seatCell.append(dot, document.createTextNode(`P${index + 1}`));
 
     const armyCell = document.createElement('td');

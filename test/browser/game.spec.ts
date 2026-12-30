@@ -1,3 +1,4 @@
+import { openTool } from './controls.ts';
 import { expect, test, type Page } from '@playwright/test';
 import type { Scene } from '../../src/maps/scene.ts';
 import { SAVE_KEY, type SavedGame } from '../../src/game/save.ts';
@@ -37,7 +38,7 @@ async function openGame(page: Page) {
 }
 
 async function startGame(page: Page) {
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await expect(page.locator('#setup')).toBeVisible();
   await page.locator('#setupStart').click();
   await expect(page.locator('#setup')).not.toBeVisible();
@@ -46,16 +47,18 @@ async function startGame(page: Page) {
 }
 
 async function tapTile(page: Page, x: number, y: number, width = 9, height = 7) {
-  const point = await page.locator('#stage').evaluate((canvas, tile) => {
+  const point = await page.locator('#stage').evaluate(async (canvas, tile) => {
+    // Let the preceding order update the dock and its ResizeObserver before
+    // taking the next measurement, as a player looking at the new frame does.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const rect = canvas.getBoundingClientRect();
-    // The board is fitted to the band between the two bars, not the whole canvas.
-    const top = document.querySelector('.bar--top')!.getBoundingClientRect().bottom;
-    const bottom = window.innerHeight - document.querySelector('.bar--bottom')!.getBoundingClientRect().top;
-    const band = rect.height - top - bottom;
+    // The canvas is the unobscured grid cell, including after rotating the phone.
     const w = tile.width * 16, h = tile.height * 16;
-    const scale = Math.max(2.5, Math.min((rect.width - 24) / w, (band - 24) / h, 12));
+    const compact = w <= 160 && h <= 160 && Math.min(rect.width, rect.height) < 440;
+    const padding = compact ? 10 : rect.width >= 720 ? 44 : 24;
+    const scale = Math.max(compact ? 26 / 16 : 40 / 16, Math.min((rect.width - padding) / w, (rect.height - padding) / h, 12));
     return { x: rect.left + rect.width / 2 + ((tile.x + 0.5) * 16 - w / 2) * scale,
-      y: rect.top + top + band / 2 + ((tile.y + 0.5) * 16 - h / 2) * scale };
+      y: rect.top + rect.height / 2 + ((tile.y + 0.5) * 16 - h / 2) * scale };
   }, { x, y, width, height });
   if (test.info().project.name === 'mobile') await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
@@ -93,32 +96,40 @@ test('start, move, preview, fire, and resume the committed match', async ({ page
   const targetPoint = await tapTile(page, 5, 3);
   const preview = page.getByRole('region', { name: 'Combat preview' });
   await expect(preview).toBeVisible();
-  const bounds = await preview.boundingBox();
-  const footer = await page.locator('footer').boundingBox();
-  expect(bounds!.x).toBeGreaterThanOrEqual(0);
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(footer!.y + 1);
-  const fireBounds = await preview.getByRole('button', { name: 'Fire', exact: true }).boundingBox();
-  expect(Math.hypot(fireBounds!.x + fireBounds!.width / 2 - targetPoint.x,
-    fireBounds!.y + fireBounds!.height / 2 - targetPoint.y)).toBeLessThan(90);
-  expect(bounds!.y > targetPoint.y || bounds!.y + bounds!.height < targetPoint.y).toBe(true);
-
-  expect(await savedGame(page)).toEqual(resumed);
-  await page.screenshot({ path: test.info().outputPath('attack-preview.png') });
+  await expect(preview.locator('.health-bar')).toHaveCount(2);
+  await expect(preview.locator('.projected')).toHaveCount(2);
+  await expect(preview.locator('.forecast-loss')).toHaveCount(2);
+  const fire = preview.getByRole('button', { name: 'Fire', exact: true });
   const originalViewport = page.viewportSize()!;
-  for (const viewport of [{ width: 320, height: 480 }, { width: 800, height: 420 }]) {
-    await page.setViewportSize(viewport);
+  const checkDock = async (viewport: typeof originalViewport) => {
     await expect(async () => {
       const rect = (await preview.boundingBox())!;
-      const top = (await page.locator('header').boundingBox())!;
-      const bottom = (await page.locator('footer').boundingBox())!;
-      expect(rect.x).toBeGreaterThanOrEqual(8);
-      expect(rect.x + rect.width).toBeLessThanOrEqual(viewport.width - 8);
-      expect(rect.y).toBeGreaterThanOrEqual(top.y + top.height + 7);
-      expect(rect.y + rect.height).toBeLessThanOrEqual(bottom.y - 7);
-    }).toPass();
+      const stage = (await page.locator('#stage').boundingBox())!;
+      const fireBox = (await fire.boundingBox())!;
+      expect(stage.width).toBeGreaterThan(240);
+      expect(stage.height).toBeGreaterThan(120);
+      expect(rect.x >= stage.x + stage.width || rect.y >= stage.y + stage.height).toBe(true);
+      expect(rect.x + rect.width).toBeLessThanOrEqual(viewport.width);
+      expect(fireBox.y).toBeGreaterThanOrEqual(stage.y);
+      expect(fireBox.y + fireBox.height).toBeLessThanOrEqual(viewport.height);
+      expect(fireBox.x + fireBox.width).toBeLessThanOrEqual(viewport.width);
+      if (viewport.width >= 960 && viewport.height >= 580) {
+        expect(Math.hypot(fireBox.x + fireBox.width / 2 - targetPoint.x,
+          fireBox.y + fireBox.height / 2 - targetPoint.y)).toBeLessThan(90);
+        expect(fireBox.y > targetPoint.y || fireBox.y + fireBox.height < targetPoint.y).toBe(true);
+      } else {
+        expect(fireBox.x >= stage.x + stage.width || fireBox.y >= stage.y + stage.height).toBe(true);
+      }
+    }).toPass({ timeout: 5000 });
+  };
+  await checkDock(originalViewport);
+  expect(await savedGame(page)).toEqual(resumed);
+  await page.screenshot({ path: test.info().outputPath('attack-preview.png') });
+  for (const viewport of [{ width: 320, height: 480 }, { width: 568, height: 320 }, { width: 800, height: 420 }, originalViewport]) {
+    await page.setViewportSize(viewport);
+    await checkDock(viewport);
+    await expect(fire).toBeInViewport({ ratio: 0.95 });
   }
-  await page.setViewportSize(originalViewport);
 
   await preview.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(preview).not.toBeVisible();
@@ -163,6 +174,39 @@ test('start, move, preview, fire, and resume the committed match', async ({ page
   expect(errors).toEqual([]);
 });
 
+test('the phone keeps the board still until the counterattack lands and shows the saved HP', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+  await openGame(page);
+  await tapTile(page, 3, 3);
+  await tapTile(page, 4, 3);
+  await page.locator('#menu').getByRole('button', { name: 'Fire', exact: true }).click();
+  await tapTile(page, 5, 3);
+  const fire = page.locator('.tactical-button--fire');
+  await expect(fire).toBeVisible();
+  await page.clock.pauseAt(new Date('2026-01-01T10:01:00Z'));
+  const stage = page.locator('#stage');
+  const initial = await stage.boundingBox();
+  await fire.click();
+  await page.clock.runFor(64);
+  await expect(page.locator('.forecast-title')).toContainText('Combat forecast');
+  expect(await stage.boundingBox()).toEqual(initial);
+  await page.clock.runFor(650);
+  const result = page.getByRole('region', { name: 'Combat result' });
+  await expect(result).toBeVisible();
+  expect(await stage.boundingBox()).toEqual(initial);
+  const saved = await savedGame(page);
+  const hp = [4, 5].map(x => saved.state.units.find(unit => unit.x === x)!.hp);
+  expect(hp.every(value => value > 0 && value < 10)).toBe(true);
+  await expect(result.locator('.projected b')).toHaveText(hp.map(value => String(Number(value.toFixed(1)))));
+  await result.getByRole('button', { name: 'Continue' }).click();
+  await page.clock.runFor(48);
+  await page.clock.resume();
+  await expect(result).toBeHidden();
+  await expect(page.locator('#endturn')).toBeEnabled();
+  expect(await savedGame(page)).toEqual(saved);
+});
+
 test('preserves a damaged save until a new match is started', async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, '{damaged'), SAVE_KEY);
   await openGame(page);
@@ -170,6 +214,54 @@ test('preserves a damaged save until a new match is started', async ({ page }) =
   expect(await page.evaluate(key => localStorage.getItem(key), SAVE_KEY)).toBe('{damaged');
   await startGame(page);
   expect((await savedGame(page)).version).toBe(1);
+});
+
+test('roster, sidebar and motion preferences work without spending an order', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await openGame(page);
+  const initial = await savedGame(page);
+  const roster = page.locator('#roster');
+  await expect(page.locator('#minimap')).toBeHidden();
+  await expect(roster.locator('button')).toHaveCount(2);
+  await roster.getByRole('button', { name: /Infantry · B4/ }).click();
+  await expect(roster.locator('[aria-current]')).toHaveAttribute('data-tile', 'B4');
+  await tapTile(page, 2, 3);
+  await expect(page.locator('#routeInfo')).toContainText('B4 → C4 · 1 MP');
+  await expect(page.locator('.destination')).toContainText('C4 · Plains');
+  await expect(page.locator('.destination .cover')).toContainText('defence');
+  await expect(page.locator('#menu')).toHaveCSS('position', 'fixed');
+  await tapTile(page, 0, 3);
+  await expect(page.locator('#routeInfo')).toContainText('B4 → A4 · 1 MP');
+  expect(await savedGame(page)).toEqual(initial);
+  await page.locator('#menu .cancel').click();
+  const width = (await page.locator('#stage').boundingBox())!.width;
+  await page.locator('#railToggle').click();
+  await expect(roster).toBeHidden();
+  expect((await page.locator('#stage').boundingBox())!.width).toBeGreaterThan(width);
+  await page.setViewportSize({ width: 960, height: 580 });
+  await tapTile(page, 3, 3);
+  await tapTile(page, 4, 3);
+  await page.locator('#menu').getByRole('button', { name: 'Fire', exact: true }).click();
+  await tapTile(page, 5, 3);
+  await expect(page.locator('.tactical-button--fire')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.tactical-panel--battle')).toBeInViewport({ ratio: .99 });
+  await page.keyboard.press('Escape');
+  await openTool(page, 'settings');
+  await page.locator('#optMotion').check();
+  await page.locator('#settingsClose').click();
+  await expect(page.locator('html')).toHaveClass(/still/);
+  expect(await savedGame(page)).toEqual(initial);
+  await page.reload();
+  await expect(page.locator('#railToggle')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('html')).toHaveClass(/still/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(roster).toBeVisible();
+  await expect(page.locator('#railToggle')).toBeHidden();
+  await tapTile(page, 5, 3);
+  await expect(page.locator('#status')).toContainText(/Striped/);
+  await page.locator('#cancelOrder').click();
+  await expect(page.locator('#tactical-panel')).toBeHidden();
+  expect((await savedGame(page)).state).toEqual(initial.state);
 });
 
 test('storage failures leave the match playable and report it', async ({ page }) => {
@@ -184,7 +276,7 @@ test('storage failures leave the match playable and report it', async ({ page })
   await expect(page.locator('#saveIndicator')).toHaveText('Unsaved');
   await page.locator('#endturn').click();
   await expect(page.locator('#turn')).toContainText('P2');
-  await page.locator('#settings').click();
+  await openTool(page, 'settings');
   await expect(page.locator('#saveStatus')).toContainText(/save|storage/i);
 });
 
@@ -206,7 +298,7 @@ test('coordinated opponent is separate from Commander Wars and survives save/res
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await openGame(page);
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   const seats = page.locator('#seatRows tr');
   const opponent = seats.nth(1).locator('select').last();
   await seats.nth(1).locator('select').nth(2).selectOption('ai');
@@ -322,7 +414,7 @@ test('confirming a cannon shot spends its charge once, cancellation and reload p
   await tapTile(page, 1, 3);
   await expect(menu.getByRole('button', { name: /Recharging/ })).toBeDisabled();
   await menu.getByText('Cancel').click();
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#replayOpen').click();
   await page.locator('#nextOrder').click();
   await expect(page.locator('#replayOrder')).toContainText('Cannon Fire');
@@ -352,6 +444,7 @@ test('results include casualties and jump to a decisive strike in a completed re
   await tapTile(page, 3, 3);
   await page.locator('#menu').getByRole('button', { name: 'Fire', exact: true }).click();
   await tapTile(page, 4, 3);
+  await expect(page.locator('.forecast-loss').last()).toHaveText('Strike−1 HP');
   await page.locator('.tactical-button--fire').click();
   await expect(page.locator('#banner-title')).toContainText('Player 1 wins');
   const won = await savedGame(page);
@@ -364,15 +457,34 @@ test('results include casualties and jump to a decisive strike in a completed re
   await expect(page.locator('#replayCount')).toHaveText('1 / 1');
   await expect(page.locator('#replayView')).toHaveValue('all');
   await expect(page.locator('#replayOrder')).toContainText('Infantry destroyed');
+  const marker = page.locator('#markers button');
+  await expect(marker).toHaveAttribute('aria-current', 'true');
+  await expect(marker).toHaveAttribute('data-order', '1');
+  await page.locator('#prevOrder').click();
+  await marker.click();
+  await expect(page.locator('#replayCount')).toHaveText('1 / 1');
+  await page.locator('#prevOrder').click();
+  if (await page.locator('#momentsToggle').isVisible()) {
+    await page.locator('#momentsToggle').click();
+    await expect(page.locator('#moments')).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('#moments')).toBeHidden();
+    await expect(page.locator('#replayCount')).toHaveText('1 / 1');
+    await page.locator('#prevOrder').click();
+    await page.locator('#momentsToggle').click();
+  }
+  await page.locator('#momentsList button').click();
+  await expect(page.locator('#replayCount')).toHaveText('1 / 1');
   await page.locator('#prevOrder').click();
   await page.selectOption('#replayView', '1');
   await expect(page.locator('#replayOrder')).toHaveText('Opening position');
+  await expect(page.locator('#markers button, #momentsList button')).toHaveCount(0);
   await page.locator('#nextOrder').click();
   await expect(page.locator('#replayCount')).toHaveText('1 / 1');
   await page.locator('#replayClose').click();
   await page.locator('#summaryClose').click();
   await page.locator('#banner-close').click();
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#results').click();
   await expect(page.locator('#summaryTitle')).toContainText('Player 1 wins');
   await page.locator('#summaryClose').click();
@@ -402,10 +514,10 @@ test('an instant computer attack appears once in the next human inbox and after 
     ];
   });
   await openGame(page);
-  await page.locator('#settings').click();
+  await openTool(page, 'settings');
   await page.selectOption('#optSpeed', 'Instant');
   await page.locator('#settingsClose').click();
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await page.locator('#vsComputer').click();
   await page.locator('#setupStart').click();
   await page.locator('#endturn').click();
@@ -417,7 +529,7 @@ test('an instant computer attack appears once in the next human inbox and after 
   await page.reload();
   await page.locator('#hits').click();
   await expect(page.locator('#strikes button')).toHaveCount(1);
-  await expect(page.locator('#strikes button')).toContainText(/Infantry · 4, 4/);
+  await expect(page.locator('#strikes button')).toContainText('Infantry · D4');
   await page.locator('#strikes button').click();
   await expect(page.locator('#report')).toBeHidden();
   expect((await savedGame(page)).reports).toEqual(attacked.reports);
@@ -445,9 +557,7 @@ test('D-Island meteor destruction refreshes the map, artwork, minimap and saved 
   const art = () => page.locator('#stage').evaluate(element => {
     const c = element as HTMLCanvasElement;
     const dpr = c.width / c.clientWidth;
-    const band = document.querySelector('header')!.getBoundingClientRect().bottom
-      + document.querySelector('footer')!.getBoundingClientRect().top;
-    const x = c.clientWidth / 2 - 100, y = band / 2 - 40;
+    const x = c.clientWidth / 2 - 100, y = c.clientHeight / 2 - 40;
     const pixels = c.getContext('2d')!.getImageData(x * dpr - 7, y * dpr - 7, 14, 14).data;
     return [...pixels].filter((_, i) => i % 4 === 1).reduce((a, b) => a + b, 0) / 196;
   });
@@ -490,7 +600,7 @@ test('unload previews keep shroud intact and a confirmed drop replays on the rec
     ];
   });
   await openGame(page);
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await page.selectOption('#cfgFog', 'shroud');
   await page.locator('#setupStart').click();
   await expect(page.locator('#nextunit')).toHaveText('Next (1)');
@@ -515,7 +625,7 @@ test('unload previews keep shroud intact and a confirmed drop replays on the rec
   } }]);
   expect(after.state.units.find(u => u.unitID === 'INFANTRY')).toMatchObject({ x: 6, y: 2 });
   await expect(page.locator('#undo')).toBeHidden();
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#replayOpen').click();
   await page.locator('#nextOrder').click();
   await expect(page.locator('#replayOrder')).toContainText('APC · Unload');
@@ -557,7 +667,7 @@ test('a loaded landing craft can cancel a partial drop, then unload both passeng
   expect(after.state.units.find(u => u.unitID === 'INFANTRY' && !u.owner)).toMatchObject({ x: 2, y: 4 });
   await page.reload();
   await expect(page.locator('#endturn')).toBeEnabled();
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#replayOpen').click();
   await page.locator('#nextOrder').click();
   await expect(page.locator('#replayOrder')).toContainText('Unload');
@@ -576,14 +686,14 @@ test('a special factory shows its door, confirms deployment and replays the chos
   await tapTile(page, 4, 3);
   await menu.getByRole('button', { name: /Deploy at door 1/ }).click();
   await menu.getByRole('button', { name: /^Infantry/i }).first().click();
-  await expect(page.locator('#status')).toContainText('3, 5');
+  await expect(page.locator('#status')).toContainText('C5');
   await menu.getByRole('button', { name: /Confirm deploy at door 1/ }).click();
   await expect(page.locator('#endturn')).toBeEnabled();
   const after = await savedGame(page);
   expect(after.state.units.find(u => u.x === 2 && u.y === 4)).toMatchObject({ owner: 0, unitID: 'INFANTRY' });
   expect(after.history!.events).toMatchObject([{ deployed: 1, action: { kind: 'building',
     actionId: 'ACTION_BLACKHOLEFACTORY_DOOR1', steps: ['INFANTRY'] } }]);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#replayOpen').click();
   await page.locator('#nextOrder').click();
   await expect(page.locator('#replayOrder')).toContainText('Deployed Infantry');

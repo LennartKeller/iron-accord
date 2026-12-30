@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bootstrap } from '../src/game/bootstrap.node.ts';
 import { Game } from '../src/game/game.ts';
 import type { Unit } from '../src/host/unit.ts';
-import { captureFeedback } from '../src/ui/action-feedback.ts';
-import type { LiveUnit } from '../src/render/renderer.ts';
+import { animateFeedback, captureFeedback } from '../src/ui/action-feedback.ts';
+import type { LiveUnit, SceneRenderer } from '../src/render/renderer.ts';
 
 const { createMap, registry, animations, rng } = bootstrap();
 
@@ -23,6 +23,63 @@ function setup() {
 }
 
 describe('action feedback from resolved game actions', () => {
+  it('stages the counter after contact and keeps a hidden shooter off the board', () => {
+    const { game, map, mover, enemy } = setup();
+    const defender = map.addUnit('INFANTRY', enemy, 2, 0);
+    const to = { x: 1, y: 0 }, target = { x: 2, y: 0 };
+    const fire = { kind: 'unit' as const, uid: mover.uid, actionId: 'ACTION_FIRE', to, target };
+    map.vision.update();
+    const before = [visible(mover), visible(defender)];
+    const finish = captureFeedback(game, before, mover, to, fire);
+    const hidden = captureFeedback(game, [before[1]], mover, to, fire);
+    expect(game.attack(mover, to, target)).toBe(true);
+    const observed = finish();
+    expect(observed.shot).toMatchObject({ from: to, target, counter: true });
+    expect(hidden().shot).toBeUndefined();
+    expect(hidden().effects).toHaveLength(1);
+    const renderer = {
+      animateMove: vi.fn(() => 110), shoot: vi.fn((_from, _to, delay: number) => delay + 190),
+      holdUnit: vi.fn(), burst: vi.fn(), addEffect: vi.fn(), raiseFlag: vi.fn(),
+    };
+    const luck = rng.getState();
+    animateFeedback(game, renderer as unknown as SceneRenderer, null, observed);
+    expect(renderer.shoot.mock.calls.map(args => args.slice(0, 3))).toEqual([[to, target, 110], [target, to, 300]]);
+    expect(renderer.burst.mock.calls.map(args => args[1])).toEqual([300, 490]);
+    expect(renderer.holdUnit.mock.calls.map(args => args[1])).toEqual([300, 490]);
+    expect(rng.getState()).toBe(luck);
+  });
+
+  it('does not draw a projectile back to a shooter that is no longer visible', () => {
+    const { game, player, map, mover, enemy } = setup();
+    const other = map.addUnit('INFANTRY', enemy, 1, 0);
+    const from = { x: 1, y: 0 }, target = { x: 0, y: 0 };
+    vi.spyOn(player, 'getFieldVisible').mockImplementation(x => x === target.x);
+    const renderer = { shoot: vi.fn(), burst: vi.fn(), holdUnit: vi.fn(), addEffect: vi.fn() };
+    animateFeedback(game, renderer as unknown as SceneRenderer, player, {
+      shot: { from, target, actor: visible(other), defender: visible(mover), counter: true },
+      effects: [from, target].map(tile => ({ ...tile, text: '−2 HP', color: '#ff8a80' })),
+    });
+    expect(renderer.shoot).not.toHaveBeenCalled();
+    expect(renderer.holdUnit).not.toHaveBeenCalled();
+    expect(renderer.burst).toHaveBeenCalledOnce();
+    expect(renderer.addEffect).toHaveBeenCalledOnce();
+    expect(renderer.addEffect.mock.calls[0].slice(0, 3)).toEqual([0, 0, '−2 HP']);
+  });
+
+  it('omits the entire shot when an unseen blocker interrupts a planned attack', () => {
+    const { game, map, mover, enemy } = setup();
+    const blocker = map.addUnit('INFANTRY', enemy, 2, 0);
+    const defender = map.addUnit('INFANTRY', enemy, 4, 0);
+    blocker.setHidden(true);
+    map.vision.update();
+    const to = { x: 3, y: 0 }, target = { x: 4, y: 0 };
+    const finish = captureFeedback(game, [visible(mover), visible(defender)], mover, to,
+      { kind: 'unit', uid: mover.uid, actionId: 'ACTION_FIRE', to, target });
+    expect(game.attack(mover, to, target)).toBe(true);
+    expect(finish().shot).toBeUndefined();
+    expect(finish().effects[0]?.text).toBe('TRAP!');
+    expect(defender.getHp()).toBe(10);
+  });
   it('reconstructs the travelled route while retaining the original sprite position', () => {
     const { game, mover } = setup();
     const sprite = visible(mover);

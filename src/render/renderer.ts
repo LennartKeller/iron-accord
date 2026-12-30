@@ -1,7 +1,9 @@
 import { TILE_SIZE, tileSpritesAt, type Scene, type SceneSpriteRef } from '../maps/scene.ts';
+import { drawFrame, drawHighlights, drawRoute, drawSelection, drawSpent, shroudTexture, type Highlight } from './overlays.ts';
 import { Camera } from './camera.ts';
 import { SpriteStore, type LoadedSprite } from './sprites.ts';
 import { movementDuration, sampleRoute, visibleMotionTile, type MotionPoint } from './motion.ts';
+import { drawExplosion, drawFlag, drawLabels, drawProjectile, drawTrail, flightTime, type BoardLabel, type Trail } from './effects.ts';
 
 /**
  * Canvas2D renderer for a Commander Wars scene.
@@ -18,29 +20,21 @@ export interface UnitBadges {
   icons: string[];
 }
 
-export interface Highlight {
-  x: number;
-  y: number;
-  /** CSS colour, drawn semi-transparent over the tile. */
-  color: string;
-  /** Overrides the default opacity, for overlays that cover a lot of board. */
-  alpha?: number;
-  /** Show a legal input on unexplored ground, without showing what is there. */
-  selectable?: boolean;
-  /**
-   * CSS colour for a crisp line along the outer edge of the highlighted area.
-   * Tiles sharing an edge colour form one region; only its boundary is drawn,
-   * which is what lets the fill stay faint enough to see the terrain through.
-   */
-  edge?: string;
-}
+export type { Highlight } from './overlays.ts';
 
 export interface LiveUnit {
   uid?: number;
   x: number; y: number; owner: number; id: string; hasMoved: boolean;
   sprites: Array<{ id: string; table?: string }>;
   badges?: UnitBadges;
+  trail?: Trail;
 }
+
+type Animation = { at: MotionPoint; start: number; duration: number } & (
+  | { kind: 'shot'; from: MotionPoint }
+  | { kind: 'burst' }
+  | { kind: 'flag'; color: string }
+);
 
 export class SceneRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -67,15 +61,37 @@ export class SceneRenderer {
   /** Extra tinted tiles, e.g. a movement range. */
   highlights: Highlight[] = [];
   showGrid = false;
+  showFrame = false;
+  private shroud?: HTMLCanvasElement;
   reducedMotion = false;
   durationScale = 1;
   private motions: Array<{ uid: number; path: MotionPoint[]; unit: LiveUnit; start: number; duration: number }> = [];
-  private effects: Array<{ x: number; y: number; text: string; color: string; start: number; duration: number; stack: number }> = [];
+  private effects: Array<BoardLabel & { start: number; duration: number }> = [];
+  private animations: Animation[] = [];
+  private heldUnits: Array<{ unit: LiveUnit; until: number }> = [];
+  /** Stationary labels for inspecting an order in a paused replay. */
+  annotations: BoardLabel[] = [];
   private frameTime = 0;
 
-  get isAnimating(): boolean { return this.motions.length > 0 || this.effects.length > 0; }
+  get isAnimating(): boolean { return !!(this.motions.length || this.effects.length || this.animations.length); }
+  get awaitingImpact(): boolean { return !!this.motions.length || this.animations.some(a => a.kind === 'shot'); }
 
-  clearAnimations(): void { this.motions = []; this.effects = []; }
+  /** A long route with counterfire can outlast the usual replay interval. */
+  get remainingMs(): number {
+    let end = 0;
+    for (const track of [this.motions, this.effects, this.animations]) {
+      for (const { start, duration } of track) end = Math.max(end, start + duration);
+    }
+    return Math.max(0, end - performance.now());
+  }
+
+  clearAnimations(): void {
+    this.motions = [];
+    this.effects = [];
+    this.animations = [];
+    this.heldUnits = [];
+    this.annotations = [];
+  }
 
   /** A visual snapshot only: the game already holds the action's final state. */
   animateMove(uid: number, path: readonly MotionPoint[], oldUnit?: LiveUnit, now = performance.now()): number {
@@ -90,12 +106,33 @@ export class SceneRenderer {
     return duration;
   }
 
+  /** Keep a hit unit's original sprite and badges on the board until the projectile arrives. */
+  holdUnit(unit: LiveUnit, delayMs: number, now = performance.now()): void {
+    if (delayMs > 0) this.heldUnits.push({ unit, until: now + delayMs });
+  }
+
+  shoot(from: MotionPoint, at: MotionPoint, delayMs: number, now = performance.now()): number {
+    if (this.reducedMotion || !this.durationScale) return delayMs;
+    const duration = flightTime(from, at) * this.durationScale;
+    this.animations.push({ kind: 'shot', from, at, start: now + delayMs, duration });
+    return delayMs + duration;
+  }
+
+  burst(at: MotionPoint, delayMs: number, now = performance.now()): void {
+    if (this.reducedMotion || !this.durationScale) return;
+    this.animations.push({ kind: 'burst', at, start: now + delayMs, duration: 490 * this.durationScale });
+  }
+
+  raiseFlag(at: MotionPoint, owner: number, delayMs: number, now = performance.now()): void {
+    if (this.reducedMotion || !this.durationScale) return;
+    const color = this.scene?.players[owner]?.color ?? '#f8c64b';
+    this.animations.push({ kind: 'flag', color, at, start: now + delayMs, duration: 800 * this.durationScale });
+  }
+
   addEffect(x: number, y: number, text: string, color = '#ffffff', delayMs = 0, now = performance.now()): void {
     if (!this.durationScale) return;
     const start = now + delayMs;
-    const stack = this.effects.filter(effect => effect.x === x && effect.y === y
-      && Math.abs(effect.start - start) < 200).length;
-    this.effects.push({ x, y, text, color, start, duration: (this.reducedMotion ? 700 : 1000) * this.durationScale, stack });
+    this.effects.push({ x, y, text, color, start, duration: (this.reducedMotion ? 700 : 1000) * this.durationScale });
   }
 
   // Written out rather than declared as constructor parameter properties:
@@ -152,6 +189,7 @@ export class SceneRenderer {
     this.visionOverlay = null;
     this.liveBuildings = null;
     this.liveUnits = null;
+    for (const [key, value] of this.ready) if (!value) this.ready.delete(key);
     await this.sprites.preload(scene.spriteIds);
     if (version !== this.loadVersion) return;
     const layer = await this.bakeTerrain(scene);
@@ -160,6 +198,21 @@ export class SceneRenderer {
     void this.bakeTerrainFrames(scene, version);
     this.resize();
     this.camera.fit(this.worldWidth, this.worldHeight);
+  }
+
+  /** One still, using exactly the game's palettes and first frames. No animation
+   * layers, live units, camera or per-thumbnail render loop are needed here. */
+  async preview(scene: Scene): Promise<HTMLCanvasElement> {
+    if (!await this.sprites.preload(scene.spriteIds, scene.tables)) throw new Error('Incomplete map artwork');
+    const art = await this.bakeTerrain(scene);
+    const ctx = art.getContext('2d')!;
+    for (const tile of [...scene.buildings, ...scene.units]) {
+      for (const ref of tile.sprites) {
+        const sprite = await this.resolve(scene, ref);
+        if (sprite) this.drawSprite(ctx, sprite, tile.x, tile.y);
+      }
+    }
+    return art;
   }
 
   /** Screen position (CSS px) -> tile coordinate, or null if off-map. */
@@ -265,11 +318,11 @@ export class SceneRenderer {
     this.frameTime = now;
     this.motions = this.motions.filter(motion => now < motion.start + motion.duration);
     this.effects = this.effects.filter(effect => now < effect.start + effect.duration);
+    this.animations = this.animations.filter(effect => now < effect.start + effect.duration);
+    this.heldUnits = this.heldUnits.filter(held => now < held.until);
     const { ctx, canvas, scene } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#0d1117';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!scene || !this.terrainLayer) return;
 
     const { camera } = this;
@@ -285,20 +338,21 @@ export class SceneRenderer {
       : this.terrainFrames[this.animationTick % Math.max(1, this.terrainFrames.length)];
     ctx.drawImage(animated ?? this.terrainLayer, 0, 0);
     this.drawBuildings(ctx, scene);
-    this.drawHighlights(ctx);
+    drawHighlights(ctx, this.highlights, camera.scale, scene);
     this.drawUnits(ctx, scene);
     // Fog sits above the board but below the player's own overlays, so a
     // selection or path stays readable across unseen ground.
     this.drawFog(ctx, scene);
     if (this.fog && this.highlights.length) {
       const inputs = this.highlights.filter(h => h.selectable && this.fog![h.y * scene.width + h.x] === 0);
-      if (inputs.length) this.drawHighlights(ctx, inputs);
+      if (inputs.length) drawHighlights(ctx, inputs, camera.scale);
     }
     // Same layer as fog: above the board, below selection and path.
     this.drawVisionOverlay(ctx, scene);
-    this.drawPath(ctx);
     if (this.showGrid) this.drawGrid(ctx, scene);
-    this.drawSelection(ctx);
+    drawRoute(ctx, this.path, camera.scale);
+    drawSelection(ctx, this.selected, this.path, this.highlights, camera.scale,
+      tile => visibleMotionTile(tile, this.fog, scene.width));
     this.impacts.forEach(({ x, y }, index) => {
       const size = Math.min(7, 11 / this.camera.scale);
       ctx.save();
@@ -317,16 +371,31 @@ export class SceneRenderer {
       ctx.fillText(String(index + 1), 0, 0, size * 1.6);
       ctx.restore();
     });
-    this.drawEffects(ctx, scene);
-
+    for (const effect of this.animations) {
+      if (now < effect.start || !visibleMotionTile(effect.at, this.fog, scene.width)) continue;
+      const progress = (now - effect.start) / effect.duration;
+      if (effect.kind === 'burst') drawExplosion(ctx, effect.at, progress);
+      if (effect.kind === 'flag') drawFlag(ctx, effect.at, progress, effect.color);
+      if (effect.kind === 'shot' && visibleMotionTile(effect.from, this.fog, scene.width)) {
+        drawProjectile(ctx, effect.from, effect.at, progress);
+      }
+    }
     ctx.restore();
+    if (this.showFrame) drawFrame(ctx, origin, scene.width, scene.height, camera.scale);
+    if (this.effects.length || this.annotations.length) {
+      const labels = this.effects.filter(e => now >= e.start).map(e => ({
+        ...e, progress: this.reducedMotion ? 0 : (now - e.start) / e.duration,
+      }));
+      drawLabels(ctx, camera, canvas.width / this.dpr, canvas.height / this.dpr,
+        (this.isAnimating ? labels : this.annotations).filter(e => visibleMotionTile(e, this.fog, scene.width)));
+    }
   }
 
   /**
    * Live buildings, supplied by the game. Each carries the sprite ids its script
    * resolved for its *current* owner.
    */
-  liveBuildings: Array<{ x: number; y: number; sprites: Array<{ id: string; table?: string }> }> | null = null;
+  liveBuildings: Array<{ x: number; y: number; owner: number; sprites: Array<{ id: string; table?: string }> }> | null = null;
 
   private drawBuildings(ctx: CanvasRenderingContext2D, scene: Scene): void {
     if (this.liveBuildings) {
@@ -381,56 +450,34 @@ export class SceneRenderer {
    */
   private drawLiveUnits(ctx: CanvasRenderingContext2D, _scene: Scene): void {
     for (const unit of this.liveUnits ?? []) {
+      if (this.heldUnits.some(held => held.unit.uid === unit.uid)) continue;
       if (this.motions.some(motion => motion.uid === unit.uid)) continue;
       this.drawLiveUnit(ctx, unit);
     }
+    for (const { unit } of this.heldUnits) {
+      if (!this.motions.some(motion => motion.uid === unit.uid)) this.drawLiveUnit(ctx, unit);
+    }
     for (const motion of this.motions) {
-      const sample = sampleRoute(motion.path, (this.frameTime - motion.start) / motion.duration);
+      const progress = (this.frameTime - motion.start) / motion.duration;
+      const sample = sampleRoute(motion.path, progress);
       if (!sample || !visibleMotionTile(sample.from, this.fog, _scene.width) || !visibleMotionTile(sample.to, this.fog, _scene.width)) continue;
+      if (motion.unit.trail) drawTrail(ctx, motion.path, progress, motion.unit.trail);
       this.drawLiveUnit(ctx, { ...motion.unit, ...sample.position, hasMoved: false });
     }
   }
 
   private drawLiveUnit(ctx: CanvasRenderingContext2D, unit: LiveUnit): void {
-      for (const layer of unit.sprites) {
-        const sprite = this.peek(layer.id, layer.table);
-        if (!sprite) continue;
-        ctx.save();
-        // A spent unit is dimmed, as the desktop client does with its wait sprite.
-        if (unit.hasMoved) ctx.globalAlpha = 0.55;
-        // A unit that has finished for the turn stands still, which also makes
-        // "who can still act" readable from across the board.
-        this.drawSprite(ctx, sprite, unit.x, unit.y, unit.hasMoved ? 0 : this.frameOf(sprite));
-        ctx.restore();
-      }
-      if (unit.badges) this.drawBadges(ctx, unit.x, unit.y, unit.badges);
-  }
-
-  private drawEffects(ctx: CanvasRenderingContext2D, scene: Scene): void {
-    for (const effect of this.effects) {
-      if (this.frameTime < effect.start || !visibleMotionTile(effect, this.fog, scene.width)) continue;
-      const progress = (this.frameTime - effect.start) / effect.duration;
-      ctx.save();
-      if (!this.reducedMotion && progress < 0.2) {
-        ctx.globalAlpha = (1 - progress / 0.2) * 0.5;
-        ctx.fillStyle = effect.color;
-        ctx.fillRect(effect.x * TILE_SIZE, effect.y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-      }
-      ctx.globalAlpha = this.reducedMotion ? 1 : Math.min(1, (1 - progress) * 3);
-      // Keep feedback readable at every zoom instead of scaling text with tiles.
-      ctx.font = `bold ${14 / this.camera.scale}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 3 / this.camera.scale;
-      ctx.strokeStyle = '#0d1117';
-      ctx.fillStyle = effect.color;
-      const x = (effect.x + 0.5) * TILE_SIZE;
-      const y = effect.y * TILE_SIZE + 3
-        - (effect.stack * 18 + (this.reducedMotion ? 0 : progress * 16)) / this.camera.scale;
-      ctx.strokeText(effect.text, x, y);
-      ctx.fillText(effect.text, x, y);
-      ctx.restore();
+    // Keep a strong silhouette. A check denotes a completed order even with
+    // motion disabled, where idle animation cannot distinguish ready units.
+    ctx.save();
+    if (unit.hasMoved) ctx.globalAlpha = .8;
+    for (const layer of unit.sprites) {
+      const sprite = this.peek(layer.id, layer.table);
+      if (sprite) this.drawSprite(ctx, sprite, unit.x, unit.y, unit.hasMoved ? 0 : this.frameOf(sprite));
     }
+    ctx.restore();
+    if (unit.hasMoved) drawSpent(ctx, unit);
+    if (unit.badges) this.drawBadges(ctx, unit.x, unit.y, unit.badges);
   }
 
   /**
@@ -465,7 +512,7 @@ export class SceneRenderer {
     }
   }
 
-  /** A route to preview, drawn as a chain of dots. */
+  /** Route to preview, including its starting tile. */
   path: Array<{ x: number; y: number }> = [];
 
   /**
@@ -518,33 +565,16 @@ export class SceneRenderer {
       const top = dy(y), height = dy(y + 1) - top;
       for (let x = 0; x < scene.width; x++) {
         const vision = this.fog[y * scene.width + x];
-        if (vision === 2) continue;                       // VisionType_Clear
-        // Fogged still shows the ground — Commander Wars tints it with
-        // #64464646 (a ~39% grey). Shrouded hides the tile completely.
-        ctx.fillStyle = vision === 0
-          ? '#0d1117'                                     // VisionType_Shrouded
-          : 'rgba(70, 70, 70, 0.39)';                     // VisionType_Fogged
-        const left = dx(x);
-        ctx.fillRect(left, top, dx(x + 1) - left, height);
+        if (vision === 2) continue;
+        const left = dx(x), width = dx(x + 1) - left;
+        if (top + height <= 0 || top >= this.canvas.height || left + width <= 0 || left >= this.canvas.width) continue;
+        if (vision === 0) ctx.drawImage(this.shroud ??= shroudTexture(), left, top, width, height);
+        else {
+          ctx.fillStyle = 'rgba(27, 47, 66, .43)';
+          ctx.fillRect(left, top, width, height);
+        }
       }
     }
-    ctx.restore();
-  }
-
-  private drawPath(ctx: CanvasRenderingContext2D): void {
-    if (this.path.length < 2) return;
-    ctx.save();
-    ctx.strokeStyle = '#ffd23f';
-    ctx.lineWidth = Math.max(2 / this.camera.scale, 0.9);
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    this.path.forEach((tile, i) => {
-      const cx = tile.x * TILE_SIZE + TILE_SIZE / 2;
-      const cy = tile.y * TILE_SIZE + TILE_SIZE / 2;
-      if (i === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
-    });
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -577,63 +607,6 @@ export class SceneRenderer {
       })
       .catch(() => { this.ready.set(key, null); this.pending.delete(key); });
     return null;
-  }
-
-  private drawHighlights(ctx: CanvasRenderingContext2D, highlights = this.highlights): void {
-    ctx.save();
-    for (const highlight of highlights) {
-      ctx.globalAlpha = highlight.alpha ?? 0.45;
-      ctx.fillStyle = highlight.color;
-      ctx.fillRect(highlight.x * TILE_SIZE, highlight.y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-    }
-
-    // Region outlines: an edge is drawn only where the neighbouring tile is not
-    // part of the same region.
-    const regions = new Map<string, Set<number>>();
-    for (const highlight of highlights) {
-      if (!highlight.edge) continue;
-      let tiles = regions.get(highlight.edge);
-      if (!tiles) regions.set(highlight.edge, tiles = new Set());
-      tiles.add(highlight.y * 4096 + highlight.x);
-    }
-    ctx.globalAlpha = 1;
-    ctx.lineCap = 'square';
-    // About two screen pixels, never thinner than a tenth of a tile.
-    const width = Math.max(2 / this.camera.scale, TILE_SIZE / 10);
-    for (const [color, tiles] of regions) {
-      const path = new Path2D();
-      for (const key of tiles) {
-        const x = key % 4096, y = Math.floor(key / 4096);
-        const left = x * TILE_SIZE, top = y * TILE_SIZE, right = left + TILE_SIZE, bottom = top + TILE_SIZE;
-        if (!tiles.has(key - 4096)) { path.moveTo(left, top); path.lineTo(right, top); }
-        if (!tiles.has(key + 4096)) { path.moveTo(left, bottom); path.lineTo(right, bottom); }
-        if (!tiles.has(key - 1)) { path.moveTo(left, top); path.lineTo(left, bottom); }
-        if (!tiles.has(key + 1)) { path.moveTo(right, top); path.lineTo(right, bottom); }
-      }
-      // A dark underlay keeps the line readable on sand and snow alike.
-      ctx.strokeStyle = 'rgba(13, 17, 23, 0.55)';
-      ctx.lineWidth = width * 2;
-      ctx.stroke(path);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.stroke(path);
-    }
-    ctx.restore();
-  }
-
-  private drawSelection(ctx: CanvasRenderingContext2D): void {
-    if (!this.selected) return;
-    const { x, y } = this.selected;
-    ctx.save();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(1 / this.camera.scale, 0.4);
-    ctx.strokeRect(
-      x * TILE_SIZE + ctx.lineWidth / 2,
-      y * TILE_SIZE + ctx.lineWidth / 2,
-      TILE_SIZE - ctx.lineWidth,
-      TILE_SIZE - ctx.lineWidth,
-    );
-    ctx.restore();
   }
 
   private drawGrid(ctx: CanvasRenderingContext2D, scene: Scene): void {

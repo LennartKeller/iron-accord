@@ -10,10 +10,13 @@ import { SceneRenderer } from '../src/render/renderer.ts';
 import type { SpriteStore } from '../src/render/sprites.ts';
 import { animateFeedback, captureFeedback } from '../src/ui/action-feedback.ts';
 import { replayOrder, replaySeat } from '../src/ui/replay-orders.ts';
+import { pausedLabels, type Perspective } from '../src/ui/replay-timeline.ts';
+import { address } from '../src/ui/visuals.ts';
 import { displayName } from '../src/ui/display-name.ts';
 import { centreOn } from '../src/ui/turn-focus.ts';
 import { downloadReplay } from './library.ts';
 import { showResults } from './results.ts';
+import { replayTimeline } from './timeline.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dialog = $<HTMLDialogElement>('replay');
@@ -27,8 +30,9 @@ const controls = dialog.querySelectorAll<HTMLButtonElement>('.replay-controls bu
 const summary = $<HTMLDialogElement>('summary');
 
 /** Only the cache of decoded sprite images is shared with the playing board. */
-export function replayViewer(sprites: SpriteStore, scriptURL: string) {
+export function replayViewer(sprites: SpriteStore, scriptURL: string, reducedMotion: () => boolean) {
   const renderer = new SceneRenderer(canvas, sprites);
+  renderer.showFrame = true;
   const syncBoard = boardView(renderer, sprites);
   const camera = renderer.camera;
   camera.minFitScale = camera.minScale = 0.1;
@@ -47,6 +51,7 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
   let timer: number | undefined;
   let queued = false;
   let busy = false;
+  const timeline = replayTimeline(order => { pause(); void seek(order); }, pause);
 
   function render() {
     if (queued || !cursor || !dialog.open) return;
@@ -62,19 +67,27 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
   renderer.onSpriteReady = render;
 
   function fit() {
-    camera.fit(renderer.worldWidth, renderer.worldHeight);
+    renderer.resize();
+    camera.fit(renderer.worldWidth, renderer.worldHeight, canvas.clientWidth >= 700 ? 44 : 12);
     render();
   }
 
   new ResizeObserver(() => {
     if (!cursor || !dialog.open) return;
-    renderer.resize();
     fit();
   }).observe(canvas);
 
+  function perspective(): Perspective {
+    return view.value === 'all' || view.value === 'active' ? view.value : Number(view.value);
+  }
   function viewer(game: Game) {
-    if (view.value === 'all') return null;
-    return view.value === 'active' ? game.currentPlayer : game.map.players[Number(view.value)];
+    const seat = perspective();
+    if (seat === 'all') return null;
+    return seat === 'active' ? game.currentPlayer : game.map.players[seat];
+  }
+  function loadTimeline() {
+    if (!cursor || !recording) return;
+    timeline.load(cursor.history.events, recording.scene.players, cursor.game.registry, perspective());
   }
 
   new PointerControls(canvas, camera, {
@@ -95,16 +108,30 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
         unit && 'P' + (unit.owner + 1) + ' ' + label(unit.id) + ' · ' + (unit.badges?.hp ?? 10) + ' HP',
         building && label(building.getBuildingID()), label(tile.getTerrainID()),
       ];
-      $('replayOrder').textContent = [p.x + 1 + ', ' + (p.y + 1), ...lines].filter(Boolean).join(' · ');
+      $('replayOrder').textContent = [address(p), ...lines].filter(Boolean).join(' · ');
+      renderer.annotations = [];
       renderer.selected = p;
       render();
     },
   });
 
-  function pause() {
+  function pause(finishAnimation = true) {
     playing = false;
     window.clearTimeout(timer);
     play.textContent = 'Play';
+    if (cursor && !busy) {
+      if (finishAnimation) renderer.clearAnimations();
+      renderer.annotations = pausedLabels(cursor.event, perspective());
+      render();
+    }
+  }
+
+  function syncMotion() {
+    if (!cursor || renderer.reducedMotion === reducedMotion()) return;
+    renderer.reducedMotion = reducedMotion();
+    renderer.clearAnimations();
+    if (!playing && !busy) renderer.annotations = pausedLabels(cursor.event, perspective());
+    render();
   }
 
   function enable(enabled: boolean) {
@@ -117,6 +144,7 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
     pause();
     busy = false;
     enable(false);
+    timeline.reset();
     cursor = null;
     message.hidden = false;
     canvas.style.visibility = 'hidden';
@@ -125,19 +153,20 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
   }
 
   /** New scrubs and closing the dialog supersede an in-flight long seek. */
-  async function seek(target: number) {
+  async function seek(target: number, animate = false) {
     if (!cursor || !recording || !boot || !dialog.open) return;
+    timeline.closeDrawer();
     const token = ++generation;
     const { game, length } = cursor;
     const { scene } = recording;
     const action = cursor.history.events[cursor.index]?.action;
-    const step = !busy && target === cursor.index + 1 && action && action.kind !== 'endTurn';
+    const step = animate && !busy && target === cursor.index + 1 && action && action.kind !== 'endTurn';
     const actor = action?.kind === 'unit' ? game.map.getUnitByUid(action.uid) : null;
     const feedback = step ? captureFeedback(game, renderer.liveUnits ?? [], actor,
-      action.kind === 'unit' ? action.to : null) : null;
+      action.kind === 'unit' ? action.to : action.kind === 'building' ? action.at : null, action, viewer(game)) : null;
     busy = true;
     renderer.clearAnimations();
-    renderer.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    renderer.reducedMotion = reducedMotion();
     renderer.durationScale = 0.65 / Number(speed.value);
     try {
       while (!cursor.seek(target, 48)) {
@@ -154,6 +183,7 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
         text: cursor.history.partial ? 'Start of recording' : 'Opening position', point: undefined,
       };
       renderer.selected = point ?? null;
+      if (!playing) renderer.annotations = pausedLabels(event, perspective());
       if (point && !camera.shows(point.x * 16 + 8, point.y * 16 + 8, 24)) {
         centreOn(camera, point, scene.width, scene.height);
       }
@@ -161,6 +191,8 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
       $('replayOrder').textContent = text;
       $('replayCount').textContent = index.toLocaleString() + ' / ' + length.toLocaleString();
       slider.value = String(index);
+      slider.setAttribute('aria-valuetext', 'Order ' + index + ' of ' + length + ', day ' + game.day);
+      timeline.select(index);
       $<HTMLButtonElement>('prevOrder').disabled = $<HTMLButtonElement>('prevTurn').disabled = !index;
       $<HTMLButtonElement>('nextOrder').disabled = $<HTMLButtonElement>('nextTurn').disabled = index === length;
       message.hidden = true;
@@ -168,7 +200,7 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
       renderer.render();
       canvas.style.visibility = 'visible';
       render();
-      if (index === length) pause();
+      if (index === length) pause(false);
       if (playing) schedule();
     } catch (error) { failed(error); }
   }
@@ -176,31 +208,31 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
   function schedule() {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      if (cursor && playing) void seek(cursor.index + 1);
-    }, 1100 / Number(speed.value));
+      if (cursor && playing) void seek(cursor.index + 1, true);
+    }, Math.max(renderer.remainingMs, 1100 / Number(speed.value)));
   }
   function toggle() {
     if (!cursor || busy) return;
     if (playing) return pause();
     playing = true;
     play.textContent = 'Pause';
-    void seek(cursor.index === cursor.length ? 0 : cursor.index + 1);
+    void seek(cursor.index === cursor.length ? 0 : cursor.index + 1, true);
   }
   function skip(direction: -1 | 1, turn: boolean) {
     if (!cursor) return;
     pause();
-    void seek(turn ? cursor.turn(direction) : cursor.index + direction);
+    void seek(turn ? cursor.turn(direction) : cursor.index + direction, !turn);
   }
 
   play.onclick = toggle;
   slider.oninput = () => { pause(); void seek(slider.valueAsNumber); };
   speed.onchange = () => { if (playing && !busy) schedule(); };
-  view.onchange = () => { pause(); if (cursor) void seek(slider.valueAsNumber); };
+  view.onchange = () => { pause(); loadTimeline(); if (cursor) void seek(slider.valueAsNumber); };
   $('prevTurn').onclick = () => skip(-1, true);
   $('prevOrder').onclick = () => skip(-1, false);
   $('nextOrder').onclick = () => skip(1, false);
   $('nextTurn').onclick = () => skip(1, true);
-  $('replayFit').onclick = fit;
+  $('replayFit').onclick = () => { timeline.closeDrawer(); fit(); };
   $('replayResults').onclick = () => {
     if (!recording || !cursor || summary.open) return;
     pause();
@@ -225,6 +257,7 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
     ++generation;
     pause();
     cursor = recording = null;
+    timeline.reset();
     renderer.clearAnimations();
   });
 
@@ -268,10 +301,12 @@ export function replayViewer(sprites: SpriteStore, scriptURL: string) {
       await renderer.load(scene);
       if (token !== generation || !dialog.open) return;
       cursor = new ReplayCursor(game, boot.rng, history);
+      loadTimeline();
+      fit();
       enable(true);
       await seek(index);
       if (token + 1 === generation) play.focus({ preventScroll: true });
     } catch (error) { if (token === generation) failed(error); }
   }
-  return { open };
+  return { open, syncMotion };
 }

@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-  <meta name="theme-color" content="#0d1117" />
+  <meta name="theme-color" content="#13262f" />
   <title>Iron Accord</title>
   <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./battlefield.css" />
   <link rel="stylesheet" href="./tactical-panel.css" />
+  <link rel="stylesheet" href="./maps.css" />
   <link rel="stylesheet" href="./history.css" />
   <!-- The PWA plugin adds stable manifest and Apple touch icon links. -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14,50 +16,94 @@
   <meta name="apple-mobile-web-app-title" content="Iron Accord" />
 </head>
 <body>
-  <canvas id="stage"></canvas>
-  <aside id="tactical-panel" aria-label="Unit information"></aside>
-  <canvas id="minimap" class="minimap" hidden aria-label="Map overview"></canvas>
-  <div id="turnToast" class="turn-toast" hidden role="status" aria-live="polite"></div>
+  <main id="workspace">
+    <header class="bar bar--top">
+      <span class="insignia brand" aria-label="Iron Accord" role="img"></span>
+      <span id="title" class="title">Loading…</span>
+      <span id="saveIndicator" hidden aria-live="polite"></span>
+      <button id="quick" class="chip chip--primary" title="Play Crosspaths against the computer" hidden>Quick play</button>
+        <div id="zoom" aria-label="Map zoom" role="group">
+          <button id="zoomIn" class="chip" data-icon="plus" title="Zoom in" aria-label="Zoom in"></button>
+          <button id="zoomOut" class="chip" data-icon="minus" title="Zoom out" aria-label="Zoom out"></button>
+          <button id="fit" class="chip" data-icon="fit" title="Fit map" aria-label="Fit map"></button>
+        </div>
+      <button id="mapShortcut" class="chip chip--flat shortcut" disabled>Maps</button>
+      <button id="saveShortcut" class="chip chip--flat shortcut" disabled>Saves</button>
+      <button id="gameMenuOpen" class="chip" data-icon="menu" aria-haspopup="dialog">Menu</button>
+      <button id="railToggle" class="chip chip--flat" data-icon="panel" title="Toggle sidebar" aria-label="Toggle sidebar" aria-pressed="true"></button>
+    </header>
 
-  <header class="bar bar--top">
-    <button id="pick" class="chip" type="button" disabled>Maps</button>
-    <button id="newgame" class="chip" type="button" disabled>New</button>
-    <button id="quick" class="chip chip--primary" type="button" title="Play Crosspaths against the computer" hidden>Quick play</button>
-    <span id="title" class="title">loading…</span>
-    <button class="chip" id="libraryOpen" title="Saves and replays" disabled>Saves</button>
-    <span id="saveIndicator" class="muted" hidden aria-live="polite"></span>
-    <button id="hits" class="chip" hidden></button>
-    <button class="chip" id="aiSpeed" type="button" hidden>AI · Normal</button>
-    <button id="settings" aria-label="Settings" class="chip" type="button">⚙</button>
-  </header>
+    <div id="playfield">
+      <canvas id="stage" aria-label="Battlefield"></canvas>
+      <canvas id="minimap" class="minimap" hidden aria-label="Map overview"></canvas>
+    </div>
 
-  <!-- Anchored context menu for unit actions and production. -->
-  <div id="menu" class="menu" hidden role="menu"></div>
+    <section id="command" aria-label="Turn controls">
+      <div class="turnline">
+        <div class="turn-info">
+          <button id="turn" class="turn" title="View players and funds" aria-haspopup="dialog"></button>
+          <div id="turnToast" class="turn-toast" hidden role="status" aria-live="polite"></div>
+        </div>
+        <button id="hits" class="chip" hidden></button>
+        <button id="observer" class="chip" hidden title="Cycle vision (V)">All</button>
+        <button id="aiSpeed" class="chip" title="Computer turn speed" hidden>AI · Normal</button>
+      </div>
+      <div id="orderDeck">
+        <div class="command-status">
+          <span id="status" class="status" role="status">Loading battlefield…</span>
+          <span id="routeInfo" hidden></span>
+          <button id="cancelOrder" class="chip chip--flat" aria-label="Cancel order" title="Cancel (Esc)" data-icon="close" hidden></button>
+        </div>
+        <aside id="tactical-panel" aria-label="Unit information"></aside>
+        <div id="menu" class="menu" hidden role="group" aria-label="Choose an order"></div>
+        <section id="readyPanel" aria-labelledby="readyTitle" hidden>
+          <div class="roster-head"><h2 id="readyTitle">Ready to move</h2><span id="readyCount" class="eyebrow"></span></div>
+          <div id="roster"></div>
+        </section>
+      </div>
+      <footer class="bar bar--bottom">
+        <button id="undo" class="chip chip--flat" hidden title="Take back your last move (U)">Undo</button>
+        <button id="nextunit" class="chip chip--primary" hidden title="Next unmoved unit (N)">Next</button>
+        <button id="endturn" class="chip" hidden disabled>End turn</button>
+      </footer>
+    </section>
+  </main>
 
-  <div id="banner" class="banner" hidden>
+  <dialog id="gameMenu" aria-labelledby="gameMenuTitle">
+    <div class="picker__head">
+      <span class="insignia brand" aria-hidden="true"></span>
+      <strong id="gameMenuTitle">Iron Accord</strong><span class="spacer"></span>
+      <button id="gameMenuClose" class="chip chip--flat" data-icon="close" aria-label="Close menu"></button>
+    </div>
+    <div class="menu-content">
+      <div class="tool-grid">
+        <button id="pick" class="chip" data-icon="map" disabled>Maps</button>
+        <button id="newgame" class="chip" data-icon="plus" disabled>New game</button>
+        <button id="libraryOpen" class="chip" data-icon="save" title="Saves and replays" disabled>Saves &amp; replays</button>
+        <button id="settings" class="chip" data-icon="settings">Settings</button>
+      </div>
+      <div id="mapInfo"></div>
+      <div id="players"></div>
+      <button id="menuFit" class="chip chip--flat" data-icon="fit">Fit map</button>
+    </div>
+  </dialog>
+
+  <dialog id="banner" class="banner" aria-labelledby="banner-title" aria-describedby="banner-text">
     <div class="banner__inner">
+      <div id="victoryMarks"></div>
+      <span class="eyebrow" id="victoryDay"></span>
       <strong id="banner-title"></strong>
       <span id="banner-text"></span>
       <div class="slot-actions">
         <button id="statsOpen" class="chip chip--primary">Results</button>
-        <button id="watchBattle" class="chip">Watch replay</button>
-        <button id="banner-close" class="chip" type="button">Dismiss</button>
+        <button id="watchBattle" class="chip" data-icon="play">Watch replay</button>
+        <button id="banner-close" class="chip chip--flat">Dismiss</button>
       </div>
     </div>
-  </div>
-
-  <footer class="bar bar--bottom">
-    <span id="status" class="status">—</span>
-    <span class="spacer"></span>
-    <span id="turn" class="turn"></span>
-    <button id="observer" class="chip" type="button" hidden title="Whose vision the board is drawn under (V)">👁 All</button>
-    <button id="undo" class="chip" type="button" hidden title="Take back your last move (U)">Undo</button>
-    <button id="nextunit" class="chip" type="button" hidden title="Next unmoved unit (N)">Next</button>
-    <button id="endturn" class="chip chip--primary" type="button" hidden disabled>End turn</button>
-    <button id="fit" class="chip" type="button">Fit</button>
-  </footer>
+  </dialog>
 
   <dialog id="pass" aria-labelledby="recipient">
+    <div id="passMark"></div>
     <small id="passDay"></small>
     <h2 id="recipient"></h2>
     <button class="chip chip--primary" id="ready">Reveal my turn</button>
@@ -140,21 +186,47 @@
 
   <dialog id="replay" aria-labelledby="replayTitle">
     <div class="picker__head">
+      <span class="insignia brand" aria-hidden="true"></span>
       <strong id="replayTitle">Replay</strong>
       <span class="spacer"></span>
       <button class="chip" id="replayResults" hidden>Results</button>
       <button class="chip" id="replayFit">Fit</button>
       <button class="chip" id="replayClose">Close</button>
     </div>
-    <div class="replay-board">
-      <canvas id="replayCanvas" aria-label="Replay map"></canvas>
-      <p id="replayMessage" role="status">Loading replay…</p>
+    <div class="replay-stage">
+      <div class="replay-board">
+        <canvas id="replayCanvas" aria-label="Replay map"></canvas>
+        <p id="replayMessage" role="status">Loading replay…</p>
+      </div>
+      <aside id="moments" aria-labelledby="momentsTitle" hidden>
+        <div class="moments-head">
+          <strong id="momentsTitle">Key moments</strong>
+          <span class="eyebrow" id="momentTotal"></span>
+          <button id="momentsClose" class="chip chip--flat" data-icon="close" aria-label="Close key moments"></button>
+        </div>
+        <div id="momentsList"></div>
+        <div id="momentPages" hidden>
+          <button class="chip chip--flat" id="earlierMoments">Earlier</button>
+          <span id="momentRange"></span>
+          <button class="chip chip--flat" id="laterMoments">Later</button>
+        </div>
+        <p class="hint">Select a moment to jump to that order.</p>
+      </aside>
     </div>
     <div class="replay-controls">
-      <div id="replayCaption"><strong id="replayDay"></strong> <span id="replayOrder"></span></div>
-      <div class="scrub">
-        <input id="replaySeek" type="range" min="0" max="0" value="0" aria-label="Order number"/>
+      <div id="replayCaption">
+        <strong id="replayDay"></strong>
+        <span id="replayOrder"></span>
         <output id="replayCount" for="replaySeek"></output>
+        <button id="momentsToggle" class="chip chip--flat" aria-controls="moments" aria-expanded="false" hidden>Moments</button>
+      </div>
+      <div class="scrub">
+        <div id="timeline">
+          <div id="timelineDays" aria-hidden="true"></div>
+          <canvas id="turnBands" aria-hidden="true"></canvas>
+          <div id="markers" role="group" aria-label="Jump to a key moment"></div>
+        </div>
+        <input id="replaySeek" type="range" min="0" max="0" value="0" aria-label="Order number"/>
       </div>
       <div class="transport">
         <button class="chip" id="prevTurn" aria-label="Previous turn" title="Previous turn (Shift + ←)">« Turn</button>
@@ -175,12 +247,15 @@
     </div>
   </dialog>
 
-  <dialog id="settingsDialog">
-    <div class="picker__head"><strong>Settings</strong><span class="spacer"></span>
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="picker__head"><strong id="settingsTitle">Settings</strong><span class="spacer"></span>
       <button id="settingsClose" class="chip" type="button">Close</button></div>
     <div class="settings">
       <label><input id="optGrid" type="checkbox" /> Show grid</label>
-      <label><input id="optDim" type="checkbox" checked /> Dim spent units</label>
+      <label><input id="optDim" type="checkbox" checked /> Dim and mark spent units</label>
+      <label><input id="optMotion" type="checkbox" /> Reduce motion
+        <small id="systemMotion" class="muted" hidden>On in device settings</small>
+      </label>
       <label><input id="optSound" type="checkbox" checked /> Sound</label>
       <label>Computer turn speed
         <select id="optSpeed"><option>Normal</option><option>Fast</option><option>Instant</option></select>
@@ -191,12 +266,24 @@
     </div>
   </dialog>
 
-  <dialog id="picker">
-    <div class="picker__head">
-      <input id="search" type="search" placeholder="Search maps" autocomplete="off" />
+  <dialog id="picker" aria-labelledby="galleryTitle">
+    <div class="picker__head map-head">
+      <span class="insignia brand" aria-hidden="true"></span>
+      <strong id="galleryTitle">Choose a map</strong>
+      <span class="spacer"></span>
+      <div class="map-search">
+        <input id="search" type="search" aria-label="Search maps" placeholder="Search maps" autocomplete="off" />
+        <button id="filterToggle" class="chip" aria-controls="filters" aria-expanded="false" data-icon="settings">Filters</button>
+      </div>
       <button id="close" class="chip" type="button">Close</button>
     </div>
-    <div class="filters">
+    <div class="map-tabs" role="group" aria-label="Map collection">
+      <button id="recommended" aria-pressed="true" autofocus>Recommended</button>
+      <button id="allMaps" aria-pressed="false">All maps</button>
+      <button id="favourites" aria-pressed="false">Favourites</button>
+    </div>
+    <div id="filters" hidden>
+      <div class="filters">
       <label>Players
         <select id="filterPlayers">
           <option value="">any</option>
@@ -219,21 +306,21 @@
           <option value="standard">standard</option><option value="long">long</option>
         </select>
       </label>
-    </div>
-    <div class="filter-tags">
-      <button class="chip" id="recommended" aria-pressed="false">Recommended</button>
-      <button class="chip" id="favourites" aria-pressed="false">★ Favourites</button>
-      <button class="chip" id="naval" aria-pressed="false">Naval</button>
-      <button class="chip" id="deployed" aria-pressed="false">Pre-deployed</button>
+      </div>
+      <div class="filter-tags">
+        <button class="chip" id="naval" aria-pressed="false">Naval</button>
+        <button class="chip" id="deployed" aria-pressed="false">Pre-deployed</button>
+      </div>
     </div>
     <div class="result-count">
-      <button id="clearFilters" type="button">Reset filters</button>
-      <span id="filterCount" class="muted" role="status"></span>
+      <span id="filterCount" class="eyebrow" role="status"></span>
+      <button id="clearFilters" type="button" hidden>Reset filters</button>
+      <span id="starterNote">Offline starter pack</span>
     </div>
     <ul id="list" class="picker__list"></ul>
   </dialog>
 
-  <dialog id="setup">
+  <dialog id="setup" aria-labelledby="setupTitle">
     <div class="picker__head">
       <strong id="setupTitle">New game</strong>
       <span class="spacer"></span>

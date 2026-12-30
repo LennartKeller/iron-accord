@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SceneRenderer } from '../src/render/renderer.ts';
-import type { SpriteStore, LoadedSprite } from '../src/render/sprites.ts';
+import { SpriteStore, type LoadedSprite } from '../src/render/sprites.ts';
 import type { Scene } from '../src/maps/scene.ts';
 
 function scene(id: string, width = 1): Scene {
@@ -11,7 +11,7 @@ function scene(id: string, width = 1): Scene {
   };
 }
 
-function setup(preload: (ids: string[]) => Promise<void>, get = vi.fn()) {
+function setup(preload: (ids: string[]) => Promise<unknown>, get = vi.fn()) {
   const ctx = {
     drawImage: vi.fn(), setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
     save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(),
@@ -30,6 +30,31 @@ function setup(preload: (ids: string[]) => Promise<void>, get = vi.fn()) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('renderer scene loading', () => {
+  it('keeps the overview on a failed preview and retries missing art when opening the map', async () => {
+    const requests: string[] = [];
+    vi.stubGlobal('Image', class {
+      naturalWidth = 16;
+      naturalHeight = 16;
+      onload!: () => void;
+      onerror!: () => void;
+      set src(url: string) {
+        requests.push(url);
+        if (requests.length === 1) this.onerror();
+        else this.onload();
+      }
+    });
+    const sprites = new SpriteStore(id => id, name => name);
+    const { renderer } = setup(sprites.preload.bind(sprites), vi.fn(sprites.get.bind(sprites)));
+    const map = scene('hill');
+    map.tileSprites = [[[0, -1]]];
+    await expect(renderer.preview(map)).rejects.toThrow('Incomplete map artwork');
+    await expect(sprites.get('hill')).rejects.toThrow('failed to load');
+    expect(requests).toEqual(['hill']);
+    await renderer.load(map);
+    expect((await sprites.get('hill')).frameWidth).toBe(16);
+    expect(requests).toEqual(['hill', 'hill']);
+  });
+
   it('clears live units and old terrain while the new map loads', async () => {
     let release!: () => void;
     const { renderer, ctx } = setup(async ids => {

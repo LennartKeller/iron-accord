@@ -7,19 +7,35 @@ A touch-first, installable web reimplementation of [Commander Wars](https://gith
 ## Play
 
 - **Quick play** starts Crosspaths against the computer. You start with four
-  units on a small map. During a match, choose **New → Quick play → Start**.
-- **Maps** lets you browse all 570 boards. Star favourites, try one of seven
-  recommended maps, or combine player count, size, category, naval and
-  pre-deployed filters. Estimated length uses area, players and starting units.
-- **New** sets up the current map. Choose **Play computer** or **Pass & play**,
+  units on a small map. During a match, choose **Menu → New game → Quick play → Start**.
+- **Menu → Maps** opens a gallery of seven recommended boards. Choose **All maps**
+  to browse all 570, star favourites or combine player count, size, category,
+  naval and pre-deployed filters. The previews show the terrain and starting
+  forces. Estimated length uses area, players and starting units.
+- **Menu → New game** sets up the current map. Choose **Play computer** or **Pass & play**,
   adjust seats and rules, then press **Start**. The browser remembers opponent,
   controller and fog preferences. Maps keep their alliances and starting
   balances by default. Switch to **Free for all** or enter common funds to
   override them.
-- Use **Next** or **N** to cycle through ready units. When only production
-  remains, **Base** cycles through affordable sites and opens the build menu.
-  Tap an owned cannon or other special building to aim, review and confirm
-  its order. If a friendly unit is standing on it, open that unit's menu.
+- Tap a unit to see its movement range in mint. Pick a destination to preview
+  the route, movement cost and terrain defence. Tap another reachable tile to
+  change the route before giving an order. A check mark means a unit has acted.
+- **Fire** highlights targets. Tap one to preview the strike and counterattack.
+  The hatched part of each health bar shows estimated damage. Confirm with
+  **Fire** or use **Back**. After the last shot, the panel shows actual losses.
+  **Continue** skips the animation. Tap an enemy to see its threat area. Stripes
+  show where it can already shoot and light shading shows its reach after moving.
+- Use **Next** or **N** to cycle through ready units. On a wide screen you can
+  select them from the sidebar or collapse it for a larger map. Tap the player
+  emblem to check players and funds.
+- When only production remains, **Base** cycles through affordable sites.
+  The build menu lists affordable units first, with the balance after each
+  purchase. Tap an owned cannon or other special building to aim, review and
+  confirm its order. If a friendly unit is standing on it, open that unit's menu.
+- Pinch or scroll to zoom, drag the battlefield or minimap to pan, or use
+  **Menu → Fit map** for an overview. The minimap hides when the board fits.
+  **Menu → Settings → Reduce motion** replaces animated effects with still
+  feedback. The game also respects your device's reduced motion preference.
 - During computer turns, tap the speed button to cycle through **Normal**,
   **Fast** and **Instant**. Settings remembers the choice. Tap the hit count
   to review incoming fire, then a report row to locate a numbered impact.
@@ -36,7 +52,7 @@ Completed orders and turn changes autosave on this device. Reload to resume
 with the same combat luck. Opening a different map link previews it in setup.
 **Cancel** returns to the current match. **Start** replaces the autosave.
 
-Choose **Saves** to name a copy, update it, rename it, load it or delete it.
+Choose **Menu → Saves & replays** to name a copy, update it, rename it, load it or delete it.
 The autosave uses local storage and named copies use IndexedDB. Clearing site
 data removes both. **Export save** downloads a playable JSON file. Importing
 one adds a separate copy. If the header reports **Position only**, save a
@@ -45,12 +61,18 @@ explains the save indicator on small screens.
 
 **Watch replay** opens a separate board. Play, change speed, drag the timeline,
 tap a tile to inspect it, or step with the arrow keys. Hold Shift with an arrow
-to jump between turns. During a live human match the view follows the human
-seat. Finished matches and AI-only games allow switching perspectives. Use
-**Results** after a game to see spending, casualties, territory and key orders
-that jump directly into the replay. Older saves start recording on first resume.
+to jump between turns. The coloured bands track turns. Tap a numbered marker
+to jump to an attack or capture. Tap a group repeatedly to cycle through its
+orders, or use **Moments** to pick one from the list on a phone.
 
-**Export replay** creates a view-only file. Import it through **Saves** to
+During a live human match the view follows the human seat. Finished matches
+and AI-only games allow switching perspectives. A single player's timeline
+marks only their own attacks and captures. The active-player view shows turn
+bands only. Use **Results** after a game to see spending, casualties, territory
+and key orders that jump directly into the replay. Older saves start recording
+on first resume.
+
+**Export replay** creates a view-only file. Import it through **Saves & replays** to
 watch without replacing a game. In a shared recording of a finished match,
 choose **Results** to jump to the turning points. Playback requires compatible
 rules.
@@ -84,10 +106,10 @@ ship silently wrong damage for that unit.
 | `src/maps/` | QDataStream reader, `.map` deserializer, render-ready scene format |
 | `src/game/` | Bootstrap, pathfinding, rules, snapshots, saves and replay history |
 | `src/ai/` | Agent-agnostic layer: action space, observation tensors, step environment, and the heuristic agent |
-| `src/render/` | Canvas2D renderer, camera, sprite store with colour-table recolouring |
+| `src/render/` | Canvas2D renderer, camera, tactical overlays, combat effects and sprite recolouring |
 | `src/input/` | Unified touch / mouse / pen pointer controls |
-| `src/ui/` | Shared feedback, visibility, controls and turn focus |
-| `web/` | Browser app, map picker, setup, save library, results, replay viewer and offline worker |
+| `src/ui/` | Shared feedback, visibility, portraits, tactical panel, turn focus and replay markers |
+| `web/` | Responsive battlefield, order controls, map gallery, setup, save library, results, replay viewer and offline worker |
 | `tools/` | Offline build (`build-data.ts`) and diagnostics (`scan-maps.ts`) |
 | `test/` | Vitest suites and Playwright browser checks |
 
@@ -193,13 +215,15 @@ properties.
   engine and the renderer now run in the same process.
 - Movement: costs come from the movement-table scripts, range is capped by fuel,
   enemies block and allies may be passed through but not stopped on.
-- Turns: per-player unit refresh, day counter, building income, spent units
-  dimmed. Tap a unit to see its range, tap again to move it.
+- Each turn refreshes the player's units and pays out building income. Spent
+  units dim and show a check mark.
 - **The action system runs on the Commander Wars action scripts.** The menu is
   built by asking each `ACTION_*.js` whether it `canBePerformed`, and choosing
   one calls its `perform`. Wait, Capture, Fire, Join and Load all come from
   upstream rather than being reimplemented.
-- Combat: damage, counter-attacks, ammo, and destroyed units leaving the board.
+- Live play and replays share movement trails, muzzle flashes, projectile
+  paths, explosions, smoke, damage labels and capture flags. The effects run
+  independently of combat luck.
 - Capture: HP-proportional capture rate, ownership transfer at 20 points.
 - Production: factory menu priced from the unit scripts, funds charged, built
   units spent for the turn.
@@ -363,9 +387,9 @@ canonical example: without it the damage lands and the cooldown never ticks.
 **Fitting a big map makes tiles untappable.** A 70x40 board fits a tablet
 viewport at roughly scale 1, which is 16 CSS pixels per tile — about 4mm, and
 narrower than two drag thresholds, so a thumb tap registers as a pan and the
-board appears to ignore input entirely. `Camera.fit` therefore has a floor
-(`minFitScale`): large maps open zoomed in and pannable rather than fully
-visible. `minScale` is lower, so pinching out to an overview still works.
+board appears to ignore input entirely. The battlefield uses `minFitScale`
+to keep large maps pannable with tappable tiles on entry. Pinching out or
+choosing **Fit map** allows the lower `minScale` for a full overview.
 
 **A late-arriving sprite must request a repaint.** `render()` is synchronous and
 peeks a decoded-sprite cache, so a sprite requested for the first time is missing

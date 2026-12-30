@@ -50,7 +50,7 @@ function resolveArt(
       const ownerId = building.getOwnerID();
       const table = ownerId >= 0 ? scene.players[ownerId]?.colorTable : undefined;
       buildings.push({
-        x, y,
+        x, y, owner: ownerId,
         sprites: building.sprites.map(sprite => ({
           id: sprite.id,
           table: sprite.id.endsWith('+mask') ? table : (sprite.palette || undefined),
@@ -69,9 +69,12 @@ function resolveArt(
     .filter(unit => unitVisibleToViewer(unit, viewer))
     .map(unit => {
       const table = scene.players[unit.getOwner().getPlayerID()]?.colorTable;
+      const type = unit.getUnitType();
       return {
         uid: unit.uid, x: unit.x, y: unit.y, id: unit.getUnitID(),
         owner: unit.getOwner().getPlayerID(),
+        trail: type === GameEnums.UnitType_Ground ? 'dust'
+          : type === GameEnums.UnitType_Naval || type === GameEnums.UnitType_Hovercraft ? 'wake' : undefined,
         hasMoved: dimSpent && unit.hasMoved,
         sprites: unit.sprites.map(sprite => ({
           id: sprite.id,

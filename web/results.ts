@@ -1,6 +1,7 @@
 import { battleSummary } from '../src/game/history.ts';
 import type { SavedGame } from '../src/game/save.ts';
 import { description } from '../src/ui/replay-orders.ts';
+import { insignia } from '../src/ui/visuals.ts';
 import type { ScriptRegistry } from '../src/scripts/types.ts';
 import { downloadReplay } from './library.ts';
 
@@ -16,7 +17,7 @@ export function showResults(save: SavedGame, watch: (save: SavedGame, index?: nu
   const { history, scene, state } = save;
   if (!state.over || !history) return;
   const { totals, highlights } = battleSummary(history, state);
-  const winners = state.players.filter(p => p.team === state.over!.winningTeam);
+  const winners = state.over.winner < 0 ? [] : state.players.filter(p => p.team === state.over!.winningTeam);
   const title = state.over.winner < 0 ? 'Draw'
     : winners.length > 1 ? 'Team ' + (state.over.winningTeam + 1) + ' wins' : 'Player ' + (state.over.winner + 1) + ' wins';
   $('summaryTitle').textContent = title;
@@ -30,6 +31,7 @@ export function showResults(save: SavedGame, watch: (save: SavedGame, index?: nu
     name.scope = 'row';
     name.style.setProperty('--seat', scene.players[seat].color);
     name.textContent = 'P' + (seat + 1);
+    name.prepend(insignia(seat, scene.players[seat].color));
     row.append(name);
     if (winners.includes(state.players[seat])) row.classList.add('winner');
     for (const value of [entry.deployed, entry.lost, entry.spent, entry.captured, entry.start + ' → ' + entry.held]) {

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { movementDuration, sampleRoute, visibleMotionTile } from '../src/render/motion.ts';
 import { SceneRenderer } from '../src/render/renderer.ts';
+import { drawLabels, flightTime, projectile } from '../src/render/effects.ts';
+import { Camera } from '../src/render/camera.ts';
 import type { SpriteStore } from '../src/render/sprites.ts';
 
 describe('presentation movement', () => {
@@ -60,5 +62,62 @@ describe('presentation movement', () => {
     expect(visibleMotionTile({ x: 2, y: 0 }, fog, 3)).toBe(false);
     expect(visibleMotionTile({ x: 3, y: 0 }, fog, 3)).toBe(false);
     expect(visibleMotionTile({ x: 1, y: 0 }, null, 3)).toBe(true);
+  });
+
+  it('fires directly over adjacent tiles and uses a bounded arc for artillery', () => {
+    const from = { x: 2, y: 3 }, to = { x: 8, y: 3 };
+    expect(projectile(from, to, -1)).toEqual({ x: 40, y: 56 });
+    expect(projectile(from, to, 1)).toEqual({ x: 136, y: 56 });
+    expect(projectile(from, to, .5).y).toBeLessThan(56);
+    expect(projectile(path[0], path[1], .5)).toEqual({ x: 16, y: 8 });
+    expect(projectile(path[0], { x: 50, y: 0 }, .5).y).toBeGreaterThan(0);
+    expect(flightTime(from, to)).toBeGreaterThan(flightTime(path[0], path[1]));
+    expect(flightTime(from, { x: 90, y: 0 })).toBeLessThan(400);
+  });
+
+  it('keeps capture captions clear of the flag or below the tile near the top edge', () => {
+    const camera = new Camera({ width: 390, height: 520 });
+    const ctx = {
+      save: vi.fn(), restore: vi.fn(), fillRect: vi.fn(), fillText: vi.fn(),
+      measureText: () => ({ width: 78 }),
+    };
+    const capture = { x: 0, y: 0, text: 'CAPTURED', color: '#ffffff' };
+    const caption = () => {
+      drawLabels(ctx as unknown as CanvasRenderingContext2D, camera, 390, 520, [capture]);
+      return ctx.fillText.mock.calls.at(-1)![2];
+    };
+    camera.x = 8;
+    for (const scale of [1.625, 2.375, 4.5, 12]) {
+      camera.scale = scale;
+      camera.y = 8;
+      expect(caption() + 11).toBeLessThan(260 - 15 * scale);
+      camera.y = 8 + (260 - 8 * scale) / scale;
+      expect(caption() - 11).toBeGreaterThan(16 * scale);
+    }
+  });
+
+  it('scales and cancels flights, explosions and captures, and omits them for reduced motion', () => {
+    const ctx = { setTransform: vi.fn(), clearRect: vi.fn() };
+    const canvas = { getContext: () => ctx, clientWidth: 100, clientHeight: 100 } as unknown as HTMLCanvasElement;
+    const renderer = new SceneRenderer(canvas, {} as SpriteStore);
+    renderer.durationScale = 0.5;
+    const arrival = renderer.shoot(path[0], path[1], 120, 0);
+    expect(arrival).toBe(120 + flightTime(path[0], path[1]) / 2);
+    renderer.burst(path[1], arrival, 0);
+    expect(renderer.awaitingImpact).toBe(true);
+    renderer.render(arrival + 1);
+    expect(renderer.awaitingImpact).toBe(false);
+    expect(renderer.isAnimating).toBe(true);
+    renderer.render(arrival + 300);
+    expect(renderer.isAnimating).toBe(false);
+    renderer.raiseFlag(path[1], 1, 0, 0);
+    expect(renderer.isAnimating).toBe(true);
+    renderer.clearAnimations();
+    expect(renderer.isAnimating).toBe(false);
+    renderer.reducedMotion = true;
+    expect(renderer.shoot(path[0], path[1], 0, 0)).toBe(0);
+    renderer.burst(path[1], 0, 0);
+    renderer.raiseFlag(path[1], 0, 0, 0);
+    expect(renderer.isAnimating).toBe(false);
   });
 });

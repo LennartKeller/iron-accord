@@ -1,77 +1,133 @@
-.tactical-panel {
-  position: fixed;
-  z-index: 12;
-  left: max(14px, env(safe-area-inset-left));
-  bottom: var(--tactical-bottom, calc(64px + env(safe-area-inset-bottom)));
-  width: 290px;
-  max-height: calc(100dvh - 180px);
-  overflow: auto;
-  padding: 16px;
-  color: #e8eef5;
-  background: linear-gradient(145deg, rgba(29, 40, 53, .98), rgba(13, 20, 29, .97));
-  border: 1px solid #415169;
-  border-top: 3px solid #86bbcb;
-  border-radius: 8px;
-  box-shadow: 0 10px 32px #0008;
-  font-variant-numeric: tabular-nums;
-  pointer-events: auto;
+.tactical-panel { padding: 4px 0; font-variant-numeric: tabular-nums; }
+.tactical-unit { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.portrait {
+  position: relative; flex: none; width: 56px; height: 56px;
+  background: linear-gradient(160deg, #2c424a, #14222a);
+  border: 1px solid var(--edge); border-radius: 4px; display: grid; place-items: center;
 }
-.tactical-panel--battle { width: 360px; border-top-color: #f1ae70; }
-.tactical-unit { display: flex; gap: 10px; align-items: center; min-width: 0; }
-.tactical-portrait { flex: 0 0 54px; width: 54px; height: 54px; image-rendering: pixelated; background: #ffffff07; border-radius: 4px; }
-.tactical-unit-titles { min-width: 0; }
-.tactical-eyebrow { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #afc3d5; font-weight: 700; }
-.tactical-name { font-size: 17px; margin: 2px 0; line-height: 1.2; overflow-wrap: anywhere; }
-.tactical-owner { color: #9aadc0; font-size: 11px; }
-.tactical-stats, .tactical-forecast { display: grid; gap: 8px; margin: 14px 0 10px; }
-.tactical-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.tactical-stat { background: #ffffff06; border: 1px solid #ffffff0c; padding: 7px 8px; border-radius: 4px; }
-.tactical-stat-label { font-size: 10px; color: #a7b6c7; }
-.tactical-stat-value { margin: 2px 0 0; font-size: 14px; font-weight: 700; }
-.tactical-stat--low .tactical-stat-value { color: #ffc08c; }
-.tactical-details { display: flex; gap: 4px 12px; flex-wrap: wrap; color: #b9c9d9; font-size: 11px; }
-.tactical-exchange { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
-.tactical-exchange .tactical-unit { display: block; }
-.tactical-exchange .tactical-portrait { float: left; margin-right: 7px; width: 40px; height: 40px; }
-.tactical-exchange .tactical-name { font-size: 14px; }
-.tactical-exchange .tactical-eyebrow { font-size: 9px; }
-.tactical-environment { align-self: center; font-weight: 700; }
-.tactical-forecast { grid-template-columns: 1fr 1fr; }
-.tactical-note { color: #aebccc; font-size: 11px; margin: 10px 0; }
-.tactical-controls { display: flex; gap: 8px; }
-.tactical-button { flex: 1; min-height: 42px; border: 1px solid #586b80; border-radius: 4px; background: #263548; color: #edf3fa; font: inherit; font-weight: 700; cursor: pointer; }
-.tactical-button--fire { background: #f0ad72; color: #241b15; border-color: #ffd7b4; }
-.tactical-button:hover { filter: brightness(1.12); }
-.tactical-button:focus-visible { outline: 3px solid #a4d9ff; outline-offset: 3px; }
-.tactical-button:disabled { opacity: .45; cursor: default; }
-@media (max-width: 600px) {
-  .tactical-panel { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); width: auto; padding: 10px 12px; }
-  .tactical-panel:not(.tactical-panel--battle) { display: grid; grid-template-columns: 1fr 1.2fr; gap: 7px 10px; }
-  .tactical-panel:not(.tactical-panel--battle) .tactical-portrait { width: 40px; height: 40px; flex-basis: 40px; }
-  .tactical-panel:not(.tactical-panel--battle) .tactical-name { font-size: 14px; }
-  .tactical-stats { margin: 0; gap: 4px; align-self: center; }
-  .tactical-stat { padding: 5px; }
-  .tactical-stat-value { font-size: 12px; }
-  .tactical-details { grid-column: 1 / -1; }
-  .tactical-exchange { margin-top: 8px; }
-  .tactical-forecast { margin-top: 10px; gap: 5px; }
+.portrait::after { content: ''; position: absolute; background: var(--seat); height: 3px; width: 65%; bottom: -1px; }
+.tactical-portrait { width: 87%; image-rendering: pixelated; }
+.tactical-unit-titles { min-width: 0; flex: 1; }
+.tactical-unit .eyebrow { color: color-mix(in srgb, var(--seat, var(--gold)) 57%, white); letter-spacing: .07em; }
+.tactical-name { font-size: 20px; margin: 3px 0 0; line-height: 1.14; overflow-wrap: anywhere; }
+.destination { display: grid; text-align: right; gap: 2px; max-width: 43%; overflow-wrap: anywhere; }
+.destination .eyebrow { color: var(--muted); }
+.cover { font-size: 12px; color: var(--gold); }
+.tactical-stats {
+  display: grid; grid-template-columns: 1fr 1fr 1.3fr; align-items: stretch;
+  padding: 11px 0; background: var(--well); border: 1px solid var(--line); border-radius: 4px; margin: 14px 0 9px;
 }
-@media (max-width: 600px) {
-  .bar--bottom { flex-wrap: wrap; gap: 6px; padding-left: 8px; padding-right: 8px; }
-  .bar--bottom .spacer { display: none; }
-  .bar--bottom .turn { margin-right: auto; font-size: 12px; }
-  .bar--bottom .chip { white-space: nowrap; padding: 8px 10px; min-height: 40px; font-size: 12px; }
-  .bar--bottom .status { flex-basis: 100%; order: 2; font-size: 11px; }
-  .bar--bottom #fit { display: none; }
-  body:has(.tactical-panel:not([hidden])) .bar--bottom .status { display: none; }
+.tactical-stat { min-width: 0; padding-inline: 10px; }
+.tactical-stat + .tactical-stat { border-left: 1px solid var(--line); }
+.tactical-stat-label { font: bold 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .09em; }
+.tactical-stat-value { margin: 5px 0 0; font-size: 15px; font-weight: 720; overflow-wrap: anywhere; }
+.tactical-stat--low .tactical-stat-value { color: var(--coral); }
+.tactical-details { display: flex; gap: 4px 12px; flex-wrap: wrap; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.tactical-panel--battle { display: flex; flex-direction: column; padding: 4px 0 16px; }
+.forecast-title { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.forecast-title .glyph { color: var(--gold); }
+.forecast-title .muted { font-size: 12px; margin-left: auto; }
+.tactical-exchange { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 14px 0 9px; }
+.combatant { display: grid; grid-template-rows: 1fr auto auto auto; padding-right: 14px; }
+.combatant + .combatant { padding: 0 0 0 14px; border-left: 1px solid var(--line); }
+.combatant .tactical-unit { gap: 8px; }
+.combatant .portrait { width: 42px; height: 42px; }
+.combatant + .combatant .tactical-portrait { transform: scaleX(-1); }
+.combatant .tactical-name { font-size: 16px; }
+.combatant .eyebrow { letter-spacing: .035em; }
+.projected { display: flex; gap: 7px; align-items: center; color: var(--muted); font-size: 16px; margin: 9px 0 6px; }
+.projected b { color: var(--text); font-weight: 800; font-size: 22px; }
+.projected small { font: bold 11px var(--mono); letter-spacing: .035em; text-transform: uppercase; }
+.combatant:has(.durability) .projected { flex-wrap: wrap; row-gap: 1px; }
+.combatant:has(.durability) .projected small { flex-basis: 100%; font-size: 10px; }
+.health-bar {
+  position: relative; height: 10px; border-radius: 1px; overflow: hidden;
+  background: linear-gradient(to right, var(--mint) 0 var(--finish), transparent var(--finish) var(--start), #07151b var(--start)),
+    repeating-linear-gradient(130deg, #e88563 0 3px, #733c34 3px 6px);
 }
-
-/* Combat confirmation follows the selected target on desktop and touch screens. */
-.tactical-panel--battle {
-  display: flex;
-  flex-direction: column;
-  width: 360px;
-  right: auto;
-  bottom: auto;
+.health-bar:not(.durability)::after {
+  content: ''; position: absolute; inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(10% - 2px), var(--well) calc(10% - 2px) 10%);
 }
-.tactical-panel--below .tactical-controls { order: -1; margin-bottom: 10px; }
+.forecast-loss { display: flex; gap: 6px; align-items: center; color: #c2d1d6; margin-top: 7px; font-size: 13px; }
+.forecast-loss b { color: var(--coral); }
+.tactical-note { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.tactical-controls { display: flex; gap: 10px; }
+.tactical-controls .chip { flex: 1; min-height: 48px; font-size: 16px; }
+.tactical-controls .chip--primary { flex: 1.65; }
+@media (min-width: 960px) and (min-height: 580px) {
+  #workspace:not(.collapsed) .tactical-controls:not(.result-controls) {
+    position: fixed; z-index: 20; width: 238px; padding: 6px; border: 1px solid var(--edge);
+    background: var(--panel); box-shadow: 0 6px 20px #0007; border-radius: 6px;
+  }
+  #workspace:not(.collapsed) .tactical-controls .chip { font-size: 15px; min-height: 42px; }
+  .tactical-exchange { margin-block: 18px 14px; }
+  .combatant .tactical-name { font-size: 15px; }
+  .combatant .eyebrow { font-size: 10px; }
+  .combatant .portrait { width: 34px; height: 34px; }
+  .collapsed .tactical-panel--battle {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 38%);
+    gap: 8px 26px; align-items: center; padding: 2px 0 10px;
+  }
+  .collapsed .tactical-exchange { margin-block: 0; grid-row: 1 / 4; }
+  .collapsed .forecast-title { justify-content: start; }
+  .collapsed .forecast-title .muted { display: none; }
+  .collapsed .tactical-note { margin: 0; }
+  .collapsed .tactical-stats { margin-block: 7px; padding-block: 7px; }
+  .collapsed .tactical-stat-value { font-size: 14px; }
+  .collapsed .tactical-details { font-size: 12px; }
+  .collapsed .portrait { width: 42px; height: 42px; }
+}
+@media (min-width: 960px) and (max-width: 1199px), (max-width: 360px), (max-height: 579px) {
+  .forecast-title .muted { display: none; }
+  .forecast-title { justify-content: flex-start; }
+}
+@media (max-width: 365px), (min-width: 960px) and (max-width: 1200px) {
+  .tactical-unit { gap: 8px; }
+  .tactical-name { font-size: 17px; }
+  .tactical-stat { padding-inline: 7px; }
+  .tactical-stat-value { font-size: 13px; }
+  .destination { font-size: 13px; }
+}
+@media (max-width: 365px), (max-height: 579px) and (min-width: 480px) {
+  .forecast-title h2 { font-size: 16px; }
+  .combatant .portrait { height: 32px; width: 32px; }
+  .combatant .tactical-unit { gap: 5px; }
+  .combatant .eyebrow { font-size: 10px; letter-spacing: 0; }
+  .combatant .tactical-name { font-size: 14px; }
+  .combatant { padding-right: 8px; }
+  .combatant + .combatant { padding-left: 8px; }
+  .projected { gap: 4px; font-size: 14px; }
+  .projected b { font-size: 18px; }
+  .forecast-loss { font-size: 12px; gap: 4px; }
+}
+@media (max-height: 700px) {
+  .portrait { width: 38px; height: 38px; }
+  .tactical-name { font-size: 16px; }
+  .tactical-stat { padding-inline: 6px; }
+  .tactical-stat-value { font-size: 13px; margin-top: 2px; }
+  .tactical-stats { padding: 6px 0; margin: 7px 0 4px; }
+  .tactical-details, .destination { font-size: 12px; }
+  .tactical-panel--battle { padding-block: 0 9px; }
+  .tactical-exchange { margin-block: 5px; }
+  .projected { margin: 4px 0; }
+  .forecast-loss { margin: 4px 0 0; }
+  .tactical-controls .chip { min-height: 40px; }
+  .tactical-note { font-size: 11px; margin: 0 0 5px; }
+}
+@media (max-height: 530px) {
+  .tactical-panel--battle { padding-top: 5px; }
+  [data-phase="forecast"] .command-status { display: none; }
+  .tactical-controls { position: sticky; bottom: 0; background: var(--panel); padding-block: 4px 6px; }
+}
+@media (min-width: 480px) and (max-height: 345px) {
+  .forecast-title .glyph { width: 14px; }
+  .forecast-title h2 { font-size: 14px; }
+  .tactical-panel--battle { padding-block: 7px 0; }
+  .tactical-exchange { margin-block: 4px; }
+  .combatant .tactical-unit { display: grid; grid-template-columns: 29px minmax(0, 1fr); gap: 4px; }
+  .combatant .portrait { width: 29px; height: 29px; }
+  .combatant .eyebrow { font-size: 9px; }
+  .combatant .tactical-name { font-size: 13px; }
+  .tactical-controls { padding-block: 2px; }
+}

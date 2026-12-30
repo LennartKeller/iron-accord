@@ -37,6 +37,7 @@ export class SpriteStore {
   private readonly base = new Map<string, Promise<LoadedSprite>>();
   private readonly recolored = new Map<string, Promise<LoadedSprite>>();
   private readonly tables = new Map<string, Promise<ImageData>>();
+  private readonly failures: Array<() => void> = [];
 
   // Written out rather than declared as constructor parameter properties:
   // plain `node` type stripping erases the annotations but cannot generate the
@@ -63,6 +64,13 @@ export class SpriteStore {
     this.resolveName = spriteNames(Object.keys(manifest));
   }
 
+  /** A failed request should cover every tile using the same artwork in a
+   * single bake, but must be retried on the next map or gallery visit. */
+  private remember<T>(cache: Map<string, Promise<T>>, key: string, entry: Promise<T>) {
+    cache.set(key, entry);
+    entry.catch(() => this.failures.push(() => cache.delete(key)));
+  }
+
   /** A sprite with no recolouring applied. */
   get(id: string): Promise<LoadedSprite> {
     // Some unit scripts request both an army mask and an optional overlay.
@@ -81,7 +89,7 @@ export class SpriteStore {
           cols, rows,
         };
       });
-      this.base.set(id, entry);
+      this.remember(this.base, id, entry);
     }
     return entry;
   }
@@ -93,7 +101,7 @@ export class SpriteStore {
     if (!entry) {
       entry = Promise.all([this.get(id), this.colorTable(table)])
         .then(([sprite, lut]) => applyColorTable(sprite, lut));
-      this.recolored.set(key, entry);
+      this.remember(this.recolored, key, entry);
     }
     return entry;
   }
@@ -107,14 +115,20 @@ export class SpriteStore {
         ctx.drawImage(image, 0, 0);
         return ctx.getImageData(0, 0, canvas.width, canvas.height);
       });
-      this.tables.set(name, entry);
+      this.remember(this.tables, name, entry);
     }
     return entry;
   }
 
-  /** Resolves once every requested sprite is decoded. */
-  async preload(ids: Iterable<string>): Promise<void> {
-    await Promise.all([...ids].map(id => this.get(id).catch(() => null)));
+  /** The live board can draw partial frames. A gallery still needs every
+   * layer before it can replace the terrain overview. */
+  async preload(ids: Iterable<string>, tables: Iterable<string> = []): Promise<boolean> {
+    for (const forget of this.failures.splice(0)) forget();
+    const results = await Promise.allSettled([
+      ...Array.from(ids, id => this.get(id)),
+      ...Array.from(tables, name => this.colorTable(name)),
+    ]);
+    return results.every(result => result.status === 'fulfilled');
   }
 }
 

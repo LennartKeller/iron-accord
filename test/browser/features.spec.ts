@@ -1,3 +1,4 @@
+import { openTool } from './controls.ts';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { SAVE_KEY, type SavedGame } from '../../src/game/save.ts';
@@ -40,14 +41,24 @@ test('browse and select the last map, combine filters and keep favourites', asyn
   await start(page);
   let previews = 0;
   page.on('request', request => { if (request.url().includes('/scenes/')) previews++; });
-  await page.locator('#pick').click();
+  await openTool(page, 'pick');
   const rows = page.locator('#list .map-choice');
+  await expect(rows).toHaveCount(STARTER_MAPS.length);
+  await expect(rows.first()).toContainText('Crosspaths');
+  await expect(rows.first().locator('.map-preview--art')).toBeVisible();
+  await page.locator('#search').fill('Whirl Peaks');
+  await expect(page.locator('#allMaps')).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows).toHaveCount(1);
+  await page.locator('#clearFilters').click();
+  await page.locator('#recommended').click();
+  await page.locator('#allMaps').click();
   await expect(rows).toHaveCount(570);
   await expect(rows.first().locator('.map-preview--ready')).toBeVisible();
   expect(previews).toBeLessThan(40);
   await expect(page.locator('#filterCount')).toHaveText('570 maps');
   const choices = await page.locator('#filterPlayers option').allTextContents();
   expect(choices).toEqual(expect.arrayContaining(['5', '7', '10', '14']));
+  await page.locator('#filterToggle').click();
   await page.locator('#filterPlayers').selectOption('2');
   await expect(rows).toHaveCount(385);
   await rows.last().scrollIntoViewIfNeeded();
@@ -58,10 +69,11 @@ test('browse and select the last map, combine filters and keep favourites', asyn
   await page.locator('#setupCancel').click();
   await page.reload();
   await expect(page.locator('#title')).toContainText('8-Bridge Isles');
-  await page.locator('#pick').click();
+  await openTool(page, 'pick');
   await page.locator('#favourites').click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Whirl Peaks');
+  await page.locator('#filterToggle').click();
   await page.locator('#naval').click();
   await expect(rows).toHaveCount(0);
   await page.locator('#clearFilters').click();
@@ -89,7 +101,7 @@ test('closing a loading replay and reopening it reuses a single script sandbox',
     await delay;
     await route.continue();
   });
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#replayOpen').click();
   await expect.poll(() => requests).toBe(1);
   await page.locator('#replayClose').click();
@@ -108,7 +120,7 @@ test('map alliances are the default, with an explicit free-for-all alternative',
   await page.goto('?map=4-player-art-of-war-2vs2');
   await expect(page.locator('#title')).toContainText('Art of War 2vs2');
   expect((await saved(page)).state.players.map(p => p.team)).toEqual([0, 1, 1, 0]);
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   const teams = page.locator('#seatRows select[aria-label$="Team"]');
   const values = () => teams.evaluateAll(controls => controls.map(s => (s as HTMLSelectElement).value));
   expect(await values()).toEqual(['1', '2', '2', '1']);
@@ -133,14 +145,14 @@ test('changing to the quick preset from a live match still requires Start', asyn
   await page.locator('#endturn').click();
   const before = await raw(page);
   await expect(page.locator('#quick')).toBeHidden();
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await page.locator('#quickPreset').click();
   await expect(page.locator('#setupTitle')).toHaveText('Crosspaths');
   await expect(page.getByLabel('Player 2 Controller')).toHaveValue('ai');
   await expect(page.getByLabel('Player 2 Opponent')).toHaveValue('coordinated');
   await page.locator('#setupCancel').click();
   expect(await raw(page)).toBe(before);
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await expect(page.getByLabel('Player 2 Controller')).toHaveValue('human');
   await page.locator('#quickPreset').click();
   await expect(page.locator('#setupTitle')).toHaveText('Crosspaths');
@@ -159,7 +171,7 @@ test('unequal map funds survive setup until explicitly replaced', async ({ page 
   const initial = await saved(page);
   expect(initial.config.mapFunds).toBe(true);
   expect(initial.state.players[1].funds).toBe(0);
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await page.locator('#cfgMapFunds').uncheck();
   await page.locator('#cfgFunds').fill('9000');
   await page.locator('#setupStart').click();
@@ -184,26 +196,42 @@ test('shroud starts at affordable production, masks both maps and refocuses at h
     const own = state.currentPlayerIndex;
     const stage = document.querySelector<HTMLCanvasElement>('#stage')!;
     const pixels = stage.getContext('2d')!.getImageData(0, 0, stage.width, stage.height).data;
-    let opaque = 0, seam = 0;
+    // Every opaque pixel between adjacent unexplored cells belongs to
+    // the shroud palette. A sliver of terrain would make a full row light up.
+    const shroud = new Set([0x19323f, 0x203b48, 0x2c4958, 0x47616c]);
+    let opaque = 0, seam = 0, masked = 0;
     for (let y = 0; y < stage.height; y++) {
       let paint = 0;
       for (let x = 0; x < stage.width; x++) {
         const pos = (y * stage.width + x) * 4;
-        if (pixels[pos] !== 13 || pixels[pos + 1] !== 17 || pixels[pos + 2] !== 23) paint++;
+        if (!pixels[pos + 3]) continue;
+        const color = (pixels[pos] << 16) | (pixels[pos + 1] << 8) | pixels[pos + 2];
+        if (pixels[pos + 3] === 255 && shroud.has(color)) masked++;
+        else paint++;
       }
       opaque += paint;
       if (paint > stage.width * 0.95) seam++;
     }
-    return { unseen: colors(1 - own), own: colors(own), opaque, seam };
+    return { unseen: colors(1 - own), own: colors(own), opaque, seam, masked };
   }, SAVE_KEY);
   const dark = [13, 17, 23];
   await expect.poll(async () => (await overview()).opaque).toBeGreaterThan(1000);
   const initial = await overview();
+  expect(initial.masked).toBeGreaterThan(initial.opaque);
   expect(initial.seam).toBe(0);
   expect(initial.unseen).toEqual(Array(7).fill(dark));
   expect(initial.own.every(pixel => pixel[0] > 100)).toBe(true);
   await page.locator('#nextunit').click();
   await expect(page.locator('#menu')).toContainText('Gun boat');
+  await expect(page.locator('.production-head')).toContainText('2 affordable');
+  await expect(page.locator('.purchase:enabled')).toHaveCount(2);
+  await expect(page.locator('.purchase:enabled').first()).toContainText('3,000 G left');
+  const unaffordable = page.locator('.unaffordable .purchase');
+  await expect(unaffordable.first()).toBeHidden();
+  await page.locator('.unaffordable summary').click();
+  await expect(unaffordable.first()).toBeDisabled();
+  await expect(unaffordable.first()).toContainText('short');
+  await page.locator('.unaffordable summary').click();
   await page.locator('#menu').getByRole('button', { name: /Gun boat/ }).click();
   await expect(page.locator('#endturn')).toBeEnabled();
   const purchase = (await saved(page)).history!.events[0];
@@ -213,6 +241,15 @@ test('shroud starts at affordable production, masks both maps and refocuses at h
   await expect(page.locator('#nextunit')).toHaveText('Base (6)');
   await expect.poll(async () => (await overview()).opaque).toBeGreaterThan(1000);
   expect((await overview()).unseen).toEqual(Array(7).fill(dark));
+  await expect(page.locator('#minimap')).toBeVisible();
+  await openTool(page, 'menuFit');
+  await expect(page.locator('#minimap')).toBeHidden();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(page.locator('#minimap')).toBeHidden();
+  await page.locator('#zoomIn').click();
+  await expect(page.locator('#minimap')).toBeVisible();
+  await page.locator('#fit').click();
+  await expect(page.locator('#minimap')).toBeHidden();
 });
 
 test('quick play, playback speeds and setup preferences survive reload', async ({ page }) => {
@@ -242,10 +279,10 @@ test('quick play, playback speeds and setup preferences survive reload', async (
   await page.reload();
   await expect(page.locator('#title')).toContainText('Crosspaths');
   expect(await saved(page)).toEqual(dayTwo);
-  await page.locator('#settings').click();
+  await openTool(page, 'settings');
   await expect(page.locator('#optSpeed')).toHaveValue('Instant');
   await page.locator('#settingsClose').click();
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await page.locator('#allHuman').click();
   await expect(page.locator('#passOption')).toBeVisible();
   await page.locator('#vsComputer').click();
@@ -256,14 +293,14 @@ test('quick play, playback speeds and setup preferences survive reload', async (
   await expect(page.locator('#turn')).toContainText('Day 1');
   await page.reload();
   await expect(page.locator('#title')).toContainText('Crosspaths');
-  await page.locator('#newgame').click();
+  await openTool(page, 'newgame');
   await expect(page.locator('#cfgFog')).toHaveValue('war');
   await expect(page.getByLabel('Player 2 Opponent')).toHaveValue('commanderwars');
 });
 
 test('named copies, confirmations and JSON round trips leave other matches intact', async ({ page }) => {
   await start(page);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   const slots = page.locator('#saveList li');
   const first = slots.filter({ hasText: 'Opening' });
   await page.fill('#saveName', 'Opening');
@@ -272,7 +309,7 @@ test('named copies, confirmations and JSON round trips leave other matches intac
   await page.locator('#libraryClose').click();
   await page.locator('#endturn').click();
   const before = await raw(page);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.fill('#saveName', 'Second');
   await page.locator('#saveCopy').click();
   await expect(slots).toHaveCount(2);
@@ -300,7 +337,7 @@ test('named copies, confirmations and JSON round trips leave other matches intac
   await page.reload();
   await expect(page.locator('#title')).toContainText('8-Bridge Isles');
   const opening = await raw(page);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await expect(slots).toHaveCount(2);
   await reserve.getByText('Update').click();
   await page.locator('#slotAccept').click();
@@ -327,7 +364,7 @@ test('share an AI replay, change turns, scrub and play through without replacing
   await start(page);
   await page.locator('#quick').click();
   await expect(page.locator('#title')).toContainText('Crosspaths');
-  await page.locator('#settings').click();
+  await openTool(page, 'settings');
   await page.selectOption('#optSpeed', 'Instant');
   await page.locator('#settingsClose').click();
   await page.locator('#endturn').click();
@@ -335,7 +372,7 @@ test('share an AI replay, change turns, scrub and play through without replacing
   await expect(page.locator('#endturn')).toBeEnabled();
   const bytes = await raw(page);
   const count = JSON.parse(bytes).history.events.length;
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#exportReplay').click()]);
   expect(file.suggestedFilename()).toMatch(/\.replay\.json$/);
   const data = await readFile(await file.path());
@@ -349,6 +386,7 @@ test('share an AI replay, change turns, scrub and play through without replacing
   await expect(canvas).toBeVisible();
   await expect(page.locator('#replayView')).toBeDisabled();
   await expect(page.locator('#replayView')).toHaveValue('0');
+  await expect(page.locator('#markers button, #momentsList button')).toHaveCount(0);
   await expect(seek).toHaveValue('0');
   await page.locator('#nextTurn').click();
   await expect(page.locator('#replayDay')).toHaveText('Day 1 · P2');
@@ -373,7 +411,7 @@ test('share an AI replay, change turns, scrub and play through without replacing
   await page.goto('?new=1');
   await expect(page.locator('#title')).toContainText('8-Bridge Isles');
   const fresh = await raw(page);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.setInputFiles('#importFile', { name: file.suggestedFilename(), mimeType: 'application/json', buffer: data });
   await expect(canvas).toBeVisible();
   await expect(page.locator('#replayTitle')).toContainText('Crosspaths');
@@ -400,7 +438,7 @@ test('low autosave quota preserves the position, and recording resumes from that
   expect(limited.history).toBeUndefined();
   expect(limited.state.currentPlayerIndex).toBe(1);
   // An archive can still keep the whole recording.
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#saveCopy').click();
   await expect(page.locator('#saveList li')).toContainText('P2');
   await page.reload();
@@ -412,7 +450,7 @@ test('low autosave quota preserves the position, and recording resumes from that
   expect(resumed.history?.partial).toBe(true);
   expect(resumed.history?.initial).toEqual(limited.state);
   expect(resumed.history?.events).toHaveLength(1);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await page.locator('#replayOpen').click();
   await expect(page.locator('#replayOrder')).toHaveText('Start of recording');
   await expect(page.locator('#replayDay')).toHaveText('Day 1 · P2');
@@ -433,7 +471,7 @@ test('an older tab can export its position but does not overwrite a newer autosa
   await page.locator('#endturn').click();
   await expect(page.locator('#turn')).toContainText('P2');
   expect(await raw(page)).toBe(newer);
-  await page.locator('#libraryOpen').click();
+  await openTool(page, 'libraryOpen');
   await expect(page.locator('#currentName')).toContainText('8-Bridge Isles');
   await expect(page.locator('#exportSave')).toBeVisible();
   expect(await raw(other)).toBe(newer);
@@ -447,7 +485,7 @@ test('AI playback speeds resolve the same seeded turn and luck sequence', async 
     await page.goto('?new=1');
     await page.locator('#quick').click();
     await expect(page.locator('#title')).toContainText('Crosspaths');
-    await page.locator('#settings').click();
+    await openTool(page, 'settings');
     await page.selectOption('#optSpeed', speed);
     await page.locator('#settingsClose').click();
     await page.locator('#endturn').click();
