@@ -1,4 +1,4 @@
-import { Unit, type GameMap, type Player } from '../../host/index.ts';
+import type { GameMap, Player } from '../../host/index.ts';
 
 /** ai/islandmap.h: IslandMap::UNKNOWN -- a tile this movement type cannot enter. */
 export const UNKNOWN_ISLAND = -1;
@@ -40,13 +40,7 @@ export class IslandMap {
     this.height = map.getMapHeight();
     this.islands = new Int32Array(this.width * this.height).fill(UNKNOWN_ISLAND);
 
-    // A probe unit, purely to ask the movement table questions. `new Unit`
-    // deliberately does not put it on the board or in the owner's roster, but it
-    // does consume a uid -- and a uid the real game never issued desynchronises
-    // every later action, which is precisely the leak that once made planner
-    // games unreplayable. So the counter is rewound.
-    const uidBefore = map.getUnitUidCounter();
-    const probe = new Unit(map, unitID, owner, 0, 0);
+    const probe = map.previewUnit(unitID, owner);
     probe.setIgnoreUnitCollision(true);
     this.movementType = movementType !== '' ? movementType : probe.getMovementType();
 
@@ -80,7 +74,6 @@ export class IslandMap {
         currentIsland++;
       }
     }
-    map.setUnitUidCounter(uidBefore);
   }
 
   /** ai/islandmap.h: IslandMap::getIsland -- -1 where this unit cannot go. */

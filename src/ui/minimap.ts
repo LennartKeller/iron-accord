@@ -1,3 +1,4 @@
+import { GameEnums } from '../host/enums.ts';
 import type { Scene } from '../maps/scene.ts';
 
 /**
@@ -14,6 +15,7 @@ const TERRAIN_COLOURS: Array<[RegExp, string]> = [
   [/FOREST|JUNGLE/, '#2f8f45'],
   [/MOUNTAIN|ROCK|METEOR/, '#9a7b52'],
   [/STREET|BRIDGE|PATH|ROAD/, '#b9b9b0'],
+  [/PLAINS_PLASMA|DESTROYEDWELD/, '#8fca55'],
   [/PIPE|WELD|WALL|PLASMA/, '#8a5cc2'],
   [/SNOW/, '#e8eef3'],
   [/WASTE|RUIN/, '#a59a6a'],
@@ -54,6 +56,14 @@ export function drawOverview(
       ctx.fillRect(x * cell, y * cell, cell, cell);
     }
   }
+  drawOverviewMarks(ctx, scene, cell, marks);
+}
+
+/** Shared with the live minimap, which caches its terrain between frames. */
+export function drawOverviewMarks(
+  ctx: CanvasRenderingContext2D, scene: Scene, cell: number, marks: OverviewMarks,
+  fog?: Uint8Array | null,
+): void {
   const seat = (owner: number) => scene.players[owner]?.color ?? NEUTRAL_BUILDING;
   for (const building of marks.buildings ?? scene.buildings) {
     ctx.fillStyle = building.owner >= 0 ? seat(building.owner) : NEUTRAL_BUILDING;
@@ -66,6 +76,13 @@ export function drawOverview(
     ctx.fillStyle = seat(unit.owner);
     const inset = Math.max(0.5, cell / 5);
     ctx.fillRect(unit.x * cell + inset, unit.y * cell + inset, cell - 2 * inset, cell - 2 * inset);
+  }
+  if (fog) {
+    ctx.fillStyle = '#0d1117';
+    for (let i = 0; i < fog.length; i++) {
+      if (fog[i] !== GameEnums.VisionType_Shrouded) continue;
+      ctx.fillRect((i % scene.width) * cell, Math.floor(i / scene.width) * cell, cell, cell);
+    }
   }
 }
 

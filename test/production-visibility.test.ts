@@ -1,3 +1,7 @@
+import { NormalAi } from '../src/ai/cw/normalai.ts';
+import { CoordinatedAi } from '../src/ai/coordinated.ts';
+import { GameEnvironment } from '../src/ai/environment.ts';
+import { selectOrder } from '../src/ai/agent.ts';
 import { ProductionSystem } from '../src/ai/cw/production.ts';
 import { applyAction } from '../src/ai/actions.ts';
 import { snapshot } from '../src/game/snapshot.ts';
@@ -65,6 +69,39 @@ describe('production and influence information boundary', () => {
     expect(applyAction(game, action!)).toBe(false);
     expect(snapshot(game)).toEqual(before);
     expect(map.getUnitAt(2, 2)).toBe(hidden);
+  });
+
+  it.each([NormalAi, CoordinatedAi])('recovers from a refused order in %s without losing a production slot', async Agent => {
+    const { map, player, enemy, game } = fixture();
+    player.funds = 10000;
+    for (const x of [2, 9]) {
+      const building = new BuildingHost(map, 'FACTORY', player);
+      building.setTerrain(map.getTerrain(x, 2));
+      map.getTerrain(x, 2).building = building;
+      building.init();
+    }
+    const env = new GameEnvironment(map, registry, {}, game);
+    const probe = new Agent({ seed: 3 });
+    probe.beginTurn(env);
+    const first = await probe.selectAction(env);
+    if (first?.kind !== 'build') throw Error('Expected production');
+    const hidden = map.addUnit('INFANTRY', enemy, first.at.x, first.at.y);
+    hidden.setHidden(true);
+    const agent = new Agent({ seed: 3 });
+    agent.beginTurn(env);
+    const order = await selectOrder(agent, env);
+    if (order.kind !== 'build') throw Error('Expected another purchase');
+    expect(order.at).not.toEqual(first.at);
+    expect(applyAction(game, order)).toBe(true);
+    expect(map.getUnitAt(first.at.x, first.at.y)).toBe(hidden);
+    const saved = JSON.parse(JSON.stringify(agent.saveState()));
+    const policy = saved.fallback ?? saved;
+    expect(policy.refusedSites).toHaveLength(1);
+    expect(policy.production.producedCount).toBe(1);
+    const resumed = new Agent({ seed: 3 });
+    resumed.loadState(saved);
+    resumed.beginTurn(env);
+    expect(await selectOrder(resumed, env)).toEqual({ kind: 'endTurn' });
   });
 
   it('does not populate island maps from private enemy cargo', () => {

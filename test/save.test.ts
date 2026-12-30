@@ -3,6 +3,7 @@ import { bootstrap } from '../src/game/bootstrap.node.ts';
 import { defaultConfig } from '../src/game/config.ts';
 import { gameMapFromScene } from '../src/game/fromscene.ts';
 import { Game } from '../src/game/game.ts';
+import { startHistory } from '../src/game/history.ts';
 import { createSave, isSavedGame, readSave, restoreSave, SAVE_KEY, writeSave, type SaveStorage } from '../src/game/save.ts';
 import { snapshot } from '../src/game/snapshot.ts';
 import type { Scene } from '../src/maps/scene.ts';
@@ -105,5 +106,29 @@ describe('autosave', () => {
     save.state.units[0].unitID = 'MISSING_SAVE_SCRIPT';
     expect(() => restoreSave(game, rng, save)).toThrow('missing script');
     expect(snapshot(game)).toEqual(before);
+  });
+
+  it('rejects invalid script roles even in the initial position of a recording', () => {
+    const game = fresh();
+    const save = createSave(game, scene, config, rng);
+    save.history = startHistory(game);
+    const before = snapshot(game);
+    save.history.initial.units[0].unitID = 'ACTION_FIRE';
+    expect(() => restoreSave(game, rng, save)).toThrow('Incompatible saved game script');
+    expect(snapshot(game)).toEqual(before);
+  });
+
+  it('validates recorded orders, incoming reports and palette references before loading a file', () => {
+    const game = fresh();
+    const save = createSave(game, scene, config, rng);
+    save.history = startHistory(game);
+    const event = { day: 1, seat: 0, rng: 123, action: { kind: 'unit', uid: 1, to: { x: 2, y: 1 },
+      actionId: 'ACTION_UNLOAD', steps: [{ x: 1, y: 1 }] } } as const;
+    const withEvent = (e: unknown) => ({ ...save, history: { ...save.history, events: [e] } });
+    expect(isSavedGame(withEvent(event))).toBe(true);
+    expect(isSavedGame(withEvent({ ...event, seat: 2 }))).toBe(false);
+    expect(isSavedGame(withEvent({ ...event, action: { ...event.action, steps: [{ x: 5, y: 1 }] } }))).toBe(false);
+    expect(isSavedGame({ ...save, reports: [[]] })).toBe(false);
+    expect(isSavedGame({ ...save, scene: { ...scene, terrainDetails: [] } })).toBe(false);
   });
 });

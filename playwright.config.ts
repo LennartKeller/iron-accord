@@ -22,6 +22,9 @@ export default defineConfig({
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1200, height: 800 } } },
     { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    ...(process.env.TEST_WEBKIT === '1' ? [{
+      name: 'tablet', use: { ...devices['iPad (gen 7)'], browserName: 'webkit' as const },
+    }] : []),
   ],
   webServer: {
     command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',

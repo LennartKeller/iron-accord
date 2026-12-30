@@ -6,7 +6,7 @@ import { movementDuration, sampleRoute, visibleMotionTile, type MotionPoint } fr
 /**
  * Canvas2D renderer for a Commander Wars scene.
  *
- * Terrain and buildings are static, so they are baked once into an offscreen
+ * Terrain changes infrequently, so it is baked into an offscreen
  * canvas at 1:1 tile scale; each frame is then a single transformed blit plus
  * the dynamic layers. That keeps pan/zoom smooth on phones without a GPU path.
  */
@@ -25,6 +25,8 @@ export interface Highlight {
   color: string;
   /** Overrides the default opacity, for overlays that cover a lot of board. */
   alpha?: number;
+  /** Show a legal input on unexplored ground, without showing what is there. */
+  selectable?: boolean;
   /**
    * CSS colour for a crisp line along the outer edge of the highlighted area.
    * Tiles sharing an edge colour form one region; only its boundary is drawn,
@@ -66,6 +68,7 @@ export class SceneRenderer {
   highlights: Highlight[] = [];
   showGrid = false;
   reducedMotion = false;
+  durationScale = 1;
   private motions: Array<{ uid: number; path: MotionPoint[]; unit: LiveUnit; start: number; duration: number }> = [];
   private effects: Array<{ x: number; y: number; text: string; color: string; start: number; duration: number; stack: number }> = [];
   private frameTime = 0;
@@ -77,7 +80,7 @@ export class SceneRenderer {
   /** A visual snapshot only: the game already holds the action's final state. */
   animateMove(uid: number, path: readonly MotionPoint[], oldUnit?: LiveUnit, now = performance.now()): number {
     const unit = oldUnit ?? this.liveUnits?.find(candidate => candidate.uid === uid);
-    const duration = this.reducedMotion ? 0 : movementDuration(path);
+    const duration = this.reducedMotion ? 0 : movementDuration(path) * this.durationScale;
     if (!unit || !duration) return 0;
     this.motions = this.motions.filter(motion => motion.uid !== uid);
     this.motions.push({ uid, path: path.map(point => ({ ...point })), unit: {
@@ -88,10 +91,11 @@ export class SceneRenderer {
   }
 
   addEffect(x: number, y: number, text: string, color = '#ffffff', delayMs = 0, now = performance.now()): void {
+    if (!this.durationScale) return;
     const start = now + delayMs;
     const stack = this.effects.filter(effect => effect.x === x && effect.y === y
       && Math.abs(effect.start - start) < 200).length;
-    this.effects.push({ x, y, text, color, start, duration: this.reducedMotion ? 700 : 1000, stack });
+    this.effects.push({ x, y, text, color, start, duration: (this.reducedMotion ? 700 : 1000) * this.durationScale, stack });
   }
 
   // Written out rather than declared as constructor parameter properties:
@@ -119,6 +123,19 @@ export class SceneRenderer {
     this.canvas.width = Math.round(rect.width * this.dpr);
     this.canvas.height = Math.round(rect.height * this.dpr);
     this.camera.setViewport({ width: rect.width, height: rect.height });
+  }
+
+  /** Swap terrain art without resetting the camera, fog, units or pending animations. */
+  async refreshTerrain(scene: Scene): Promise<void> {
+    const version = ++this.loadVersion;
+    this.scene = scene;
+    this.terrainSteps = 1;
+    const layer = await this.bakeTerrain(scene);
+    if (version !== this.loadVersion) return;
+    this.terrainFrames = [];
+    this.terrainLayer = layer;
+    this.onSpriteReady?.();
+    void this.bakeTerrainFrames(scene, version);
   }
 
   async load(scene: Scene): Promise<void> {
@@ -273,6 +290,10 @@ export class SceneRenderer {
     // Fog sits above the board but below the player's own overlays, so a
     // selection or path stays readable across unseen ground.
     this.drawFog(ctx, scene);
+    if (this.fog && this.highlights.length) {
+      const inputs = this.highlights.filter(h => h.selectable && this.fog![h.y * scene.width + h.x] === 0);
+      if (inputs.length) this.drawHighlights(ctx, inputs);
+    }
     // Same layer as fog: above the board, below selection and path.
     this.drawVisionOverlay(ctx, scene);
     this.drawPath(ctx);
@@ -483,7 +504,18 @@ export class SceneRenderer {
   private drawFog(ctx: CanvasRenderingContext2D, scene: Scene): void {
     if (!this.fog) return;
     ctx.save();
+    // Cover whole device pixels. Two fractional, antialiased rectangles
+    // otherwise leave fine lines of the unexplored terrain between them.
+    const transform = ctx.getTransform();
+    // At the outer edges WebKit blends even the fraction of a pixel
+    // outside the nearest centre, so round the perimeter outwards.
+    const edge = (n: number, max: number, pixel: number) =>
+      n === 0 ? Math.floor(pixel) : n === max ? Math.ceil(pixel) : Math.round(pixel);
+    const dx = (x: number) => edge(x, scene.width, transform.e + x * TILE_SIZE * transform.a);
+    const dy = (y: number) => edge(y, scene.height, transform.f + y * TILE_SIZE * transform.d);
+    ctx.resetTransform();
     for (let y = 0; y < scene.height; y++) {
+      const top = dy(y), height = dy(y + 1) - top;
       for (let x = 0; x < scene.width; x++) {
         const vision = this.fog[y * scene.width + x];
         if (vision === 2) continue;                       // VisionType_Clear
@@ -492,7 +524,8 @@ export class SceneRenderer {
         ctx.fillStyle = vision === 0
           ? '#0d1117'                                     // VisionType_Shrouded
           : 'rgba(70, 70, 70, 0.39)';                     // VisionType_Fogged
-        ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        const left = dx(x);
+        ctx.fillRect(left, top, dx(x + 1) - left, height);
       }
     }
     ctx.restore();
@@ -524,13 +557,13 @@ export class SceneRenderer {
   onSpriteReady: (() => void) | null = null;
 
   /** Synchronous cache peek so render() stays non-blocking. */
-  private readonly ready = new Map<string, LoadedSprite>();
+  private readonly ready = new Map<string, LoadedSprite | null>();
   private readonly pending = new Set<string>();
 
   private peek(id: string, table?: string): LoadedSprite | null {
     const key = table ? `${id}|${table}` : id;
     const hit = this.ready.get(key);
-    if (hit) return hit;
+    if (hit !== undefined) return hit;
     // One request per sprite; render() runs often and must not pile up handlers.
     if (this.pending.has(key)) return null;
     this.pending.add(key);
@@ -542,13 +575,13 @@ export class SceneRenderer {
         this.pending.delete(key);
         this.onSpriteReady?.();
       })
-      .catch(() => { this.pending.delete(key); });
+      .catch(() => { this.ready.set(key, null); this.pending.delete(key); });
     return null;
   }
 
-  private drawHighlights(ctx: CanvasRenderingContext2D): void {
+  private drawHighlights(ctx: CanvasRenderingContext2D, highlights = this.highlights): void {
     ctx.save();
-    for (const highlight of this.highlights) {
+    for (const highlight of highlights) {
       ctx.globalAlpha = highlight.alpha ?? 0.45;
       ctx.fillStyle = highlight.color;
       ctx.fillRect(highlight.x * TILE_SIZE, highlight.y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
@@ -557,7 +590,7 @@ export class SceneRenderer {
     // Region outlines: an edge is drawn only where the neighbouring tile is not
     // part of the same region.
     const regions = new Map<string, Set<number>>();
-    for (const highlight of this.highlights) {
+    for (const highlight of highlights) {
       if (!highlight.edge) continue;
       let tiles = regions.get(highlight.edge);
       if (!tiles) regions.set(highlight.edge, tiles = new Set());

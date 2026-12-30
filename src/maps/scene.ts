@@ -1,3 +1,5 @@
+import type { MapUnit } from './mapreader.ts';
+
 /**
  * The render-ready form of a map: sprite ids resolved, ready to draw.
  * Produced offline by tools/build-data.ts, consumed by the renderer.
@@ -14,7 +16,16 @@
  */
 export type SceneSpriteRef = [spriteIndex: number, tableIndex: number];
 
+export interface SceneTerrain {
+  terrainID: string;
+  palette: string;
+  hp: number;
+  baseTerrain: SceneTerrain | null;
+}
+
 export interface SceneBuilding {
+  hp?: number;
+  fireCount?: number;
   x: number;
   y: number;
   id: string;
@@ -23,6 +34,8 @@ export interface SceneBuilding {
 }
 
 export interface SceneUnit {
+  /** Raw map overrides. Negative supplies and swapped weapon slots need the same repairs as .map files. */
+  start?: Omit<MapUnit, 'unitID' | 'playerID' | 'hp'>;
   x: number;
   y: number;
   id: string;
@@ -33,6 +46,7 @@ export interface SceneUnit {
 
 export interface ScenePlayer {
   army: string;
+  defeated?: boolean;
   team: number;
   /** Starting funds the map author set; 0 for almost every bundled map. */
   funds: number;
@@ -58,6 +72,8 @@ export interface Scene {
   spriteIds: string[];
   /** Palette: every terrain id on this scene's grid. */
   terrainIds: string[];
+  /** Same indices as terrainIds. Underlays and health distinguish otherwise identical tiles. */
+  terrainDetails?: SceneTerrain[];
   /** Palette: every colour table asset this scene recolours through. */
   tables: string[];
 

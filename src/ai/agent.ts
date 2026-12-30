@@ -24,6 +24,36 @@ export interface Agent {
   readonly usesLegalActions?: boolean;
   /** Optional hook at the start of each of this agent's turns. */
   beginTurn?(env: GameEnvironment): void | Promise<void>;
+  /** The purchase failed. The cause (e.g. a submerged blocker) is private. */
+  rejectBuild?(action: Extract<ActionDescriptor, { kind: 'build' }>): void;
+}
+
+/**
+ * Validate production at the execution boundary, after planning on apparent
+ * occupancy. Never tell the policy which unit, if any, blocked a purchase.
+ * Both callers record only the resulting order, so a failed attempt cannot
+ * poison a training replay or consume a player's remaining factories.
+ */
+export async function selectOrder(
+  agent: Agent, env: GameEnvironment,
+): Promise<ActionDescriptor> {
+  const legal = agent.usesLegalActions === false ? [] : env.legalActions({ apparentProduction: !!agent.rejectBuild });
+  const tried = new Set<number>();
+  const game = env.game;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const choice = await agent.selectAction(env, legal);
+    if (!choice) break;
+    if (choice.kind !== 'build') return choice;
+    const { x, y } = choice.at;
+    if (game.canProduceAt(x, y)
+      && game.buildOptions(game.map.getTerrain(x, y).getBuilding()!)
+        .some(option => option.id === choice.unitId && option.affordable)) return choice;
+    agent.rejectBuild?.(choice);
+    const key = y * game.map.width + x;
+    if (!agent.rejectBuild || tried.has(key)) break;
+    tried.add(key);
+  }
+  return { kind: 'endTurn' };
 }
 
 export interface MatchOptions {
@@ -58,11 +88,17 @@ export async function playMatch(
       lastPlayer = player;
     }
 
-    const legal = agent.usesLegalActions === false ? [] : env.legalActions();
-    const chosen = (await agent.selectAction(env, legal)) ?? { kind: 'endTurn' as const };
+    const chosen = await selectOrder(agent, env);
     options.onStep?.(steps, chosen, player);
-    env.step(chosen);
+    const { info } = env.step(chosen);
     steps++;
+    // Unexpected non-production failures must not trap a simulation either.
+    if (!info.accepted && !env.done && steps < maxSteps) {
+      const end = { kind: 'endTurn' as const };
+      options.onStep?.(steps, end, player);
+      env.step(end);
+      steps++;
+    }
   }
 
   return {

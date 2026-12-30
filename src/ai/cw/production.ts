@@ -1,13 +1,16 @@
 import { apparentCanProduceAt } from './visibility.ts';
 import type { Game } from '../../game/game.ts';
 import type { ActionDescriptor } from '../actions.ts';
-import { Unit, type BuildingHost, type Player } from '../../host/index.ts';
+import type { Unit, BuildingHost, Player } from '../../host/index.ts';
 import { ScriptVariables } from '../../host/variables.ts';
 import { computeMovementRange } from '../../game/pathfinding.ts';
 import type { CoreAI } from './coreai.ts';
 import { PRODUCTION_POLICY } from './production-policy.ts';
 import { createProductionContext } from './production-context.ts';
 import type { BuildGroup } from './groups.ts';
+
+/** Optional first purchase for a policy with an explicit strategic objective. */
+export type ProductionPriority = (own: readonly Unit[], visible: readonly Unit[]) => readonly string[];
 
 /** ai/productionSystem: one group, with its live target share. */
 interface Distribution {
@@ -72,7 +75,7 @@ export class ProductionSystem {
   private scriptSystem(player: Player) {
     return {
       getVariables: () => this.variables,
-      getDummyUnit: (id: string) => ({ getBaseMinRange: () => this.dummy(player, id).minRange }),
+      getDummyUnit: (id: string) => ({ getBaseMinRange: () => player.map.previewUnit(id, player).minRange }),
       addInitialProduction: (unitIds: string[], count: number) => this.initialProduction.push({ unitIds: [...unitIds], count }),
       resetBuildDistribution: () => this.buildDistribution.clear(),
       resetForcedProduction: () => { this.forcedProduction = []; },
@@ -88,12 +91,6 @@ export class ProductionSystem {
       setMaxSingleDamage: (damage: number) => { this.maxSingleDamage = damage; },
       getCurrentTurnProducedUnitsCounter: () => this.producedCount,
     };
-  }
-
-  private dummy(player: Player, id: string): Unit {
-    const counter = player.map.getUnitUidCounter();
-    try { return new Unit(player.map, id, player, 0, 0); }
-    finally { player.map.setUnitUidCounter(counter); }
   }
 
   /** The special-factory menu callback, before the ordinary unit/production ladder. */
@@ -151,6 +148,7 @@ export class ProductionSystem {
   chooseAction(
     game: Game, core: CoreAI, buildings: readonly BuildingHost[], enemyUnits: readonly Unit[],
     enemyBuildings: readonly BuildingHost[], canBuild?: (at: { x: number; y: number }, unitId: string) => boolean,
+    priority?: ProductionPriority,
   ): ActionDescriptor | null {
     const player = core.player;
     this.initialize(player, buildings);
@@ -181,7 +179,7 @@ export class ProductionSystem {
       const key = `${id}@${building.getX()},${building.getY()}`;
       let size = islandSizes.get(key);
       if (size === undefined) {
-        const dummy = this.dummy(player, id);
+        const dummy = player.map.previewUnit(id, player);
         const island = core.islandMaps[core.getIslandIndex(dummy)];
         const index = island.getIsland(building.getX(), building.getY());
         size = index < 0 ? 0 : island.getIslandSize(index);
@@ -197,7 +195,7 @@ export class ProductionSystem {
     }
     const reach = new Map<Unit, Array<{ x: number; y: number }>>();
     const reasonable = (at: { x: number; y: number }, id: string): boolean => {
-      const target = this.dummy(player, id);
+      const target = player.map.previewUnit(id, player);
       for (const enemy of visibleEnemies) {
         const position = { x: enemy.x, y: enemy.y };
         if (Math.abs(at.x - enemy.x) + Math.abs(at.y - enemy.y) > this.maxDamageCheckRange
@@ -218,6 +216,21 @@ export class ProductionSystem {
       }
       return true;
     };
+    if (priority && this.producedCount === 0) {
+      // Keep specialist orders inside the production system. In particular all
+      // eligibility, danger and affordability checks still apply and a refused
+      // order rewinds the same queue and counter as a normal purchase.
+      for (const unitId of priority(player.units, visibleEnemies)) {
+        for (const building of buildings) {
+          const at = { x: building.getX(), y: building.getY() };
+          if (!apparentCanProduceAt(game, at.x, at.y)
+            || !game.buildOptions(building).some(o => o.id === unitId && o.affordable)
+            || (canBuild && !canBuild(at, unitId)) || !reasonable(at, unitId)) continue;
+          this.producedCount++;
+          return { kind: 'build', at, unitId };
+        }
+      }
+    }
     let chosen: ActionDescriptor | null = null;
     const scripted = { ...system,
       buildNextUnit: (_buildings: unknown, _units: unknown, minMode: number, maxMode: number,

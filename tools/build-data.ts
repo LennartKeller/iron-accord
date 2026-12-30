@@ -12,6 +12,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { catalogueEntry, type MapEntry } from '../src/maps/catalogue.ts';
+import { verifyScene } from './verify-scene.ts';
 import { readMap } from '../src/maps/mapreader.ts';
 import {
   loadIntoGameMap, resolveTerrainSprites, resolveBuildingSprites, resolveUnitSprites,
@@ -25,7 +27,7 @@ import { assetFileName } from '../src/cw/assetname.ts';
 import { collectScripts } from '../src/cw/resources.node.ts';
 import { repairShorthand } from '../src/scripts/repair.ts';
 import { NodeEvaluator } from '../src/scripts/evaluator-node.ts';
-import type { Scene, SceneSpriteRef } from '../src/maps/scene.ts';
+import type { Scene, SceneSpriteRef, SceneTerrain } from '../src/maps/scene.ts';
 import type { Terrain } from '../src/host/index.ts';
 
 const outRoot = path.resolve('data');
@@ -105,12 +107,19 @@ function toSceneSprites(
   return out;
 }
 
+function terrainDetails(tile: Terrain): SceneTerrain {
+  return {
+    terrainID: tile.terrainID, hp: tile.hp, palette: tile.palette,
+    baseTerrain: tile.baseTerrain ? terrainDetails(tile.baseTerrain) : null,
+  };
+}
+
 function collectRequests(terrain: Terrain): Array<{ id: string; palette: string }> {
   return [...(terrain.baseTerrain ? collectRequests(terrain.baseTerrain) : []), ...terrain.sprites];
 }
 
 const files = walk(path.join(cwRoot(), 'maps'));
-const index: Array<Record<string, unknown>> = [];
+const index: MapEntry[] = [];
 const usedIds = new Set<string>();
 let failures = 0;
 
@@ -140,7 +149,7 @@ for (const file of files) {
       const row: number[] = [];
       for (let x = 0; x < map.width; x++) {
         const terrain = map.getTerrain(x, y);
-        row.push(terrainPalette.intern(terrain.terrainID));
+        row.push(terrainPalette.intern(JSON.stringify(terrainDetails(terrain))));
         tileSprites.push(toSceneSprites(collectRequests(terrain), -1));
       }
       terrainGrid.push(row);
@@ -154,15 +163,18 @@ for (const file of files) {
         const owner = building.getOwnerID();
         buildings.push({
           x, y, id: building.getBuildingID(), owner,
+          hp: building.hp, fireCount: building.fireCount,
           sprites: toSceneSprites(building.sprites, owner),
         });
       }
     }
 
-    const units: Scene['units'] = map.units.map(unit => ({
-      x: unit.x, y: unit.y, id: unit.getUnitID(), owner: unit.getOwner().getPlayerID(),
-      hp: unit.getHp(), sprites: toSceneSprites(unit.sprites, unit.getOwner().getPlayerID()),
-    }));
+    const units: Scene['units'] = map.units.map(unit => {
+      const { x, y } = unit;
+      const { unitID: id, playerID: owner, hp, ...start } = source.tiles[y][x].unit!;
+      return { x, y, id, owner, hp, start, sprites: toSceneSprites(unit.sprites, owner) };
+    });
+    const details: SceneTerrain[] = terrainPalette.values().map(key => JSON.parse(key));
 
     const scene: Scene = {
       id,
@@ -177,24 +189,25 @@ for (const file of files) {
       // same index-default that Commander Wars applies when a game starts.
       players: source.players.map((p, i) => ({
         army: p.army,
+        defeated: p.isDefeated || undefined,
         team: map.getPlayer(i)?.team ?? i,
         funds: Math.max(0, p.funds),
         color: toHex(p.color),
         colorTable: colorTableFor(p.color),
       })),
       spriteIds: spritePalette.values(),
-      terrainIds: terrainPalette.values(),
+      terrainIds: details.map(tile => tile.terrainID),
+      terrainDetails: details,
       tables: tablePalette.values(),
       terrain: terrainGrid,
       tileSprites,
       buildings, units,
     };
 
-    fs.writeFileSync(path.join(scenesDir, `${id}.json`), JSON.stringify(scene));
-    index.push({
-      id, name: scene.name, author: scene.author, width: scene.width,
-      height: scene.height, playerCount: scene.players.length, category,
-    });
+    const encoded = JSON.stringify(scene);
+    verifyScene(map, JSON.parse(encoded));
+    fs.writeFileSync(path.join(scenesDir, `${id}.json`), encoded);
+    index.push(catalogueEntry(scene, map));
   } catch (err) {
     failures++;
     console.error(`FAILED ${relative}: ${(err as Error).message}`);
@@ -317,6 +330,12 @@ fs.writeFileSync(path.join(scenesDir, 'index.json'), JSON.stringify(index));
 
 // --- copy only the sprites those scenes reference -------------------------
 let spriteBytes = 0;
+// Connected and destroyed variants may be absent from every opening board.
+for (const id of spriteIndex.keys()) {
+  if (/^(plains\+plasma|plasma|.*weld|.*pipe(line)?|.*wall|gate)(\+|$)|destroyed/i.test(id)) {
+    usedSprites.add(id);
+  }
+}
 /** sprite id -> [cols, rows] frame grid. */
 const manifest: Record<string, [number, number]> = {};
 for (const id of [...usedSprites].sort()) {

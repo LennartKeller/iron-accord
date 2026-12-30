@@ -1,5 +1,5 @@
 import { computeMovementRange } from './pathfinding.ts';
-import type { GameMap, Unit } from '../host/index.ts';
+import type { GameMap, Player, Unit } from '../host/index.ts';
 
 export interface ThreatenedTile {
   x: number;
@@ -21,7 +21,7 @@ export interface ThreatenedTile {
  * Range is Manhattan distance between the unit's min and max range, matching
  * Unit::canAttackWithWeapon. Terrain does not block a shot in Advance Wars.
  */
-export function threatenedTiles(map: GameMap, unit: Unit): ThreatenedTile[] {
+export function threatenedTiles(map: GameMap, unit: Unit, viewer?: Player): ThreatenedTile[] {
   // Being armed is a weapon question, not a range one: every unit script sets a
   // range whether or not it has anything to fire, so an APC claims range 1.
   // Ammo counts too — a rocket launcher with none left threatens nothing.
@@ -34,7 +34,7 @@ export function threatenedTiles(map: GameMap, unit: Unit): ThreatenedTile[] {
   if (maxRange <= 0) return [];
 
   const origins = unit.canMoveAndFire()
-    ? [...computeMovementRange(map, unit).tiles.values()].filter(tile => tile.canStop)
+    ? [...computeMovementRange(map, unit, { visibilityPlayer: viewer }).tiles.values()].filter(tile => tile.canStop)
     : [{ x: unit.x, y: unit.y }];
 
   const found = new Map<number, ThreatenedTile>();

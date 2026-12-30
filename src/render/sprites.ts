@@ -1,3 +1,5 @@
+import { spriteNames } from '../maps/sprite-names.ts';
+
 /**
  * Loads Commander Wars sprites and applies colour-table recolouring.
  *
@@ -41,26 +43,35 @@ export class SpriteStore {
   // assignments they imply, so the fields would silently stay undefined.
   private readonly spriteUrl: (id: string) => string;
   private readonly tableUrl: (name: string) => string;
-  private manifest: SpriteManifest;
+  private manifest?: SpriteManifest;
+  resolveName?: (id: string) => string;
 
   constructor(
     spriteUrl: (id: string) => string,
     tableUrl: (name: string) => string,
-    manifest: SpriteManifest = {},
+    manifest?: SpriteManifest,
   ) {
     this.spriteUrl = spriteUrl;
     this.tableUrl = tableUrl;
-    this.manifest = manifest;
+    if (manifest) this.setManifest(manifest);
   }
 
-  setManifest(manifest: SpriteManifest): void { this.manifest = manifest; }
+  has(id: string): boolean { return !this.manifest || Object.hasOwn(this.manifest, id); }
+
+  setManifest(manifest: SpriteManifest): void {
+    this.manifest = manifest;
+    this.resolveName = spriteNames(Object.keys(manifest));
+  }
 
   /** A sprite with no recolouring applied. */
   get(id: string): Promise<LoadedSprite> {
+    // Some unit scripts request both an army mask and an optional overlay.
+    // The exported manifest is authoritative, even without a network.
+    if (!this.has(id)) return Promise.reject(new Error('Unavailable sprite ' + id));
     let entry = this.base.get(id);
     if (!entry) {
       entry = loadImage(this.spriteUrl(id)).then(image => {
-        const [cols, rows] = this.manifest[id] ?? [1, 1];
+        const [cols, rows] = this.manifest?.[id] ?? [1, 1];
         return {
           image,
           width: image.naturalWidth,

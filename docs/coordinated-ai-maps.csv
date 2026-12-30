@@ -1,0 +1,146 @@
+map,seeds,used_in_early_trials,games_per_policy,score_change_points,earlier_wins,earlier_losses,earlier_draws,earlier_orders,earlier_day_limit,earlier_order_limit,revised_wins,revised_losses,revised_draws,revised_orders,revised_day_limit,revised_order_limit
+maps/2_player/60-ZWEITER KRIEG.map,1 and 40765,yes,8,2.5,4,4,0,4969,0,0,6,1,1,7695,1,0
+maps/2_player/A Love Supreme.map,1 and 40765,no,8,1.0,3,5,0,15383,0,0,3,3,2,16056,2,0
+maps/2_player/Agitated.map,1 and 40765,no,8,2.5,4,3,1,18519,1,0,7,1,0,15564,0,0
+maps/2_player/ALARA RANGE.map,1 and 40765,no,8,-3.0,5,3,0,21651,0,0,2,6,0,20479,0,0
+maps/2_player/Amber Valley.map,1 and 40765,no,8,0.0,4,4,0,9934,0,0,4,4,0,12226,0,0
+maps/2_player/Antipode Map.map,1 and 40765,no,8,6.0,1,7,0,14496,0,0,7,1,0,11255,0,0
+maps/2_player/ASPHALT ROAD.map,1 and 40765,yes,8,0.0,5,3,0,10314,0,0,5,3,0,5849,0,0
+maps/2_player/ATLAS.map,1 and 40765,yes,8,-4.0,5,3,0,6699,0,0,1,7,0,7307,0,0
+maps/2_player/Basin Forest.map,1 and 40765,no,8,4.0,3,5,0,3171,0,0,7,1,0,2596,0,0
+maps/2_player/Battle Stadium.map,1 and 40765,no,8,2.0,4,4,0,6387,0,0,6,2,0,5834,0,0
+maps/2_player/BEAKER RIVER.map,1 and 40765,yes,8,1.0,4,4,0,6701,0,0,5,3,0,6096,0,0
+maps/2_player/Bean Island.map,1 and 40765,yes,8,2.5,1,0,7,34531,7,0,6,0,2,20111,2,0
+maps/2_player/Bellow Islands.map,1 and 40765,no,8,2.0,4,4,0,7142,0,0,6,2,0,5446,0,0
+maps/2_player/Black Patch War.map,1 and 40765,no,8,4.0,4,4,0,10662,0,0,8,0,0,8326,0,0
+maps/2_player/Blade Isles.map,1 and 40765,yes,8,2.0,5,3,0,13197,0,0,7,1,0,7718,0,0
+maps/2_player/Boxed In.map,1 and 40765,no,8,-4.5,5,3,0,14470,0,0,0,7,1,11474,1,0
+maps/2_player/Burger Isle.map,1 and 40765,yes,8,-1.5,5,3,0,1833,0,0,3,4,1,5050,1,0
+maps/2_player/Butterfly Isle.map,1 and 40765,no,8,0.5,0,0,8,35617,8,0,1,0,7,32907,7,0
+maps/2_player/Cat Island.map,1 and 40765,yes,8,0.5,4,4,0,6622,0,0,4,3,1,8432,1,0
+maps/2_player/Center River.map,1 and 40765,yes,8,2.5,3,3,2,12072,2,0,6,1,1,6641,1,0
+maps/2_player/Central Lake.map,1 and 40765,yes,8,0.0,3,5,0,9596,0,0,3,5,0,9930,0,0
+maps/2_player/Clear Island.map,1 and 40765,no,8,4.5,2,4,2,30128,2,0,7,0,1,20932,1,0
+maps/2_player/Clown Island.map,1 and 40765,no,8,-3.0,3,3,2,14322,2,0,1,7,0,12300,0,0
+maps/2_player/Coastside.map,1 and 40765,no,8,1.5,0,2,6,32129,6,0,1,0,7,31554,7,0
+maps/2_player/COG ISLE.map,1 and 40765,yes,8,-1.5,3,5,0,3572,0,0,1,6,1,5732,1,0
+maps/2_player/Coral Lagoon.map,1 and 40765,no,8,1.0,3,3,2,20539,2,0,4,2,2,16519,2,0
+maps/2_player/Crater Isle.map,1 and 40765,yes,8,0.0,4,4,0,6047,0,0,4,4,0,5980,0,0
+maps/2_player/CROSSFIRE.map,1 and 40765,yes,8,-2.0,4,4,0,5040,0,0,2,6,0,7402,0,0
+maps/2_player/Cut-Grass Isle.map,1 and 40765,yes,8,1.5,3,4,1,7979,1,0,5,3,0,5453,0,0
+maps/2_player/D-Island.map,1 and 40765,yes,8,3.0,2,3,3,24696,3,0,6,1,1,13964,1,0
+maps/2_player/Deer Harbor.map,1 and 40765,yes,8,0.0,0,0,8,37512,8,0,0,0,8,35214,8,0
+maps/2_player/Destiny Ocean.map,1 and 40765,no,8,-2.0,1,3,4,14239,4,0,0,6,2,11235,2,0
+maps/2_player/Double Bridge.map,1 and 40765,yes,8,0.5,0,0,8,15481,8,0,1,0,7,14463,7,0
+maps/2_player/Dragons in the Dark.map,1 and 40765,no,8,-2.5,5,3,0,9906,0,0,2,5,1,11159,1,0
+maps/2_player/Dual River.map,1 and 40765,no,8,1.0,4,4,0,2148,0,0,5,3,0,2201,0,0
+maps/2_player/Eerie Lake.map,1 and 40765,yes,8,4.0,4,4,0,14973,0,0,8,0,0,8261,0,0
+maps/2_player/EON SPRINGS.map,1 and 40765,yes,8,0.5,3,1,4,27906,4,0,3,0,5,28285,5,0
+maps/2_player/Equal Island.map,1 and 40765,yes,8,2.5,3,3,2,13574,2,0,6,1,1,14589,1,0
+maps/2_player/Face Island.map,1 and 40765,yes,8,-1.0,5,3,0,5154,0,0,4,4,0,7231,0,0
+maps/2_player/Feline Basin.map,1 and 40765,yes,8,-2.0,4,4,0,3121,0,0,2,6,0,2567,0,0
+maps/2_player/Fist Peninsula.map,1 and 40765,yes,8,0.0,4,4,0,3619,0,0,4,4,0,3757,0,0
+maps/2_player/Forest Island.map,1 and 40765,no,8,0.0,4,4,0,4286,0,0,4,4,0,4351,0,0
+maps/2_player/Frigid Finale.map,1 and 40765,no,8,1.0,4,4,0,6605,0,0,5,3,0,5157,0,0
+maps/2_player/Geometric Map.map,1 and 40765,yes,8,3.0,3,5,0,8962,0,0,6,2,0,4776,0,0
+maps/2_player/GO ISLANDS.map,1 and 40765,no,8,-1.5,3,4,1,15230,1,0,0,4,4,15305,4,0
+maps/2_player/Graver Hill.map,1 and 40765,yes,8,0.0,3,3,2,37306,2,0,3,3,2,37860,1,1
+maps/2_player/Great Lake.map,1 and 40765,no,8,1.5,1,1,6,11720,6,0,4,1,3,11502,3,0
+maps/2_player/GREEN MOON.map,1 and 40765,yes,8,-3.5,4,3,1,25290,1,0,0,6,2,24384,2,0
+maps/2_player/Grid Islands.map,1 and 40765,no,8,4.0,3,5,0,9476,0,0,7,1,0,10385,0,0
+maps/2_player/Hat Harbor.map,1 and 40765,no,8,-2.0,4,4,0,9137,0,0,2,6,0,9599,0,0
+maps/2_player/Heaven Map.map,1 and 40765,yes,8,5.0,3,5,0,12538,0,0,8,0,0,12154,0,0
+maps/2_player/HOURGLASS ISLE.map,1 and 40765,yes,8,1.5,3,2,3,15984,3,0,5,1,2,15754,2,0
+maps/2_player/Inner Wheel.map,1 and 40765,yes,8,1.0,3,5,0,6685,0,0,4,4,0,6762,0,0
+maps/2_player/Intricate Map.map,1 and 40765,no,8,0.0,4,4,0,6937,0,0,4,4,0,8565,0,0
+maps/2_player/Jester Map.map,1 and 40765,yes,8,3.5,3,3,2,17123,2,0,7,0,1,13851,1,0
+maps/2_player/LITTLE ISLAND.map,1 and 40765,no,8,-0.5,4,4,0,8241,0,0,3,4,1,6303,1,0
+maps/2_player/Lost River.map,1 and 40765,yes,8,-2.0,4,4,0,20787,0,0,0,4,4,27287,4,0
+maps/2_player/Marching Map.map,1 and 40765,no,8,4.5,3,4,1,10779,1,0,8,0,0,5364,0,0
+maps/2_player/Marengo.map,1 and 40765,yes,8,-1.0,4,4,0,18207,0,0,3,5,0,9944,0,0
+maps/2_player/Marine Bridge.map,1 and 40765,no,8,-1.5,5,2,1,11765,1,0,4,4,0,10589,0,0
+maps/2_player/MELON LAND.map,1 and 40765,yes,8,5.0,1,7,0,8795,0,0,6,2,0,6420,0,0
+maps/2_player/Mermaid.map,1 and 40765,yes,8,1.0,0,0,8,37390,8,0,2,0,6,29850,6,0
+maps/2_player/Metro Island.map,1 and 40765,no,8,1.5,2,3,3,24932,3,0,4,2,2,17812,2,0
+maps/2_player/Metro Map.map,1 and 40765,yes,8,2.0,3,5,0,7181,0,0,5,3,0,8973,0,0
+maps/2_player/Mirror Islands.map,1 and 40765,yes,8,-2.0,3,2,3,22934,3,0,1,4,3,23302,3,0
+maps/2_player/Mouse Island.map,1 and 40765,yes,8,2.0,4,4,0,5141,0,0,6,2,0,4566,0,0
+maps/2_player/NB4DS.map,1 and 40765,yes,8,-2.0,4,4,0,6427,0,0,2,6,0,7777,0,0
+maps/2_player/Normandie.map,1 and 40765,no,8,-3.0,4,4,0,12516,0,0,1,7,0,13373,0,0
+maps/2_player/NORTH STAR.map,1 and 40765,yes,8,5.0,3,5,0,5665,0,0,8,0,0,4610,0,0
+maps/2_player/Okehazama.map,1 and 40765,no,8,1.5,3,3,2,22593,2,0,5,2,1,14324,1,0
+maps/2_player/ORBITAL RING.map,1 and 40765,no,8,0.0,4,4,0,8619,0,0,4,4,0,6526,0,0
+maps/2_player/Pipes Aplenty.map,1 and 40765,no,8,2.0,3,5,0,8384,0,0,5,3,0,9909,0,0
+maps/2_player/Piston Dam.map,1 and 40765,no,8,0.0,4,4,0,4365,0,0,4,4,0,4127,0,0
+maps/2_player/Pitted Map.map,1 and 40765,no,8,2.0,3,3,2,24252,0,2,4,0,4,27672,3,1
+maps/2_player/Plug Mountain.map,1 and 40765,no,8,0.0,4,4,0,1072,0,0,4,4,0,1153,0,0
+maps/2_player/PORTAL BRIDGE.map,1 and 40765,yes,8,-1.0,4,4,0,8910,0,0,3,5,0,6375,0,0
+maps/2_player/Precipitation.map,1 and 40765,no,8,2.0,3,5,0,2545,0,0,5,3,0,2346,0,0
+maps/2_player/Pretezel Map.map,1 and 40765,no,8,4.0,3,5,0,16638,0,0,7,1,0,13581,0,0
+maps/2_player/Puzzle Trio.map,1 and 40765,no,8,0.0,1,2,5,22677,5,0,0,1,7,21849,7,0
+maps/2_player/Rail Strait.map,1 and 40765,yes,8,-2.0,4,4,0,6216,0,0,1,5,2,7488,2,0
+maps/2_player/RAINY HAVEN.map,1 and 40765,no,8,1.0,3,4,1,7357,1,0,3,2,3,8205,3,0
+maps/2_player/RIDGE ISLAND.map,1 and 40765,yes,8,0.0,4,4,0,4480,0,0,4,4,0,5657,0,0
+maps/2_player/Ring Mountain.map,1 and 40765,no,8,3.0,4,4,0,12465,0,0,7,1,0,10444,0,0
+maps/2_player/River of War.map,1 and 40765,yes,8,-1.0,5,3,0,11843,0,0,4,4,0,11570,0,0
+maps/2_player/Robot Isle.map,1 and 40765,yes,8,1.0,4,4,0,5338,0,0,5,3,0,4657,0,0
+maps/2_player/RUBY KEYS.map,1 and 40765,yes,8,3.5,0,4,4,30731,4,0,4,1,3,22811,3,0
+maps/2_player/S LAND.map,1 and 40765,yes,8,5.0,3,5,0,19349,0,0,8,0,0,9792,0,0
+maps/2_player/SABRE RANGE.map,1 and 40765,no,8,0.5,5,3,0,9671,0,0,5,2,1,10931,1,0
+maps/2_player/Scarab Basin.map,1 and 40765,no,8,2.0,4,4,0,8381,0,0,6,2,0,8567,0,0
+maps/2_player/Scatter Isles.map,1 and 40765,no,8,1.0,3,5,0,5698,0,0,4,4,0,4678,0,0
+maps/2_player/Scenic Route.map,1 and 40765,yes,8,0.5,0,0,8,47976,1,7,1,0,7,45351,3,4
+maps/2_player/Scissor Basin.map,1 and 40765,no,8,-1.0,4,4,0,11121,0,0,3,5,0,10410,0,0
+maps/2_player/Sentry Watch.map,1 and 40765,no,8,0.0,0,0,8,44627,4,4,0,0,8,42635,7,1
+maps/2_player/Shade Coast.map,1 and 40765,yes,8,0.0,3,5,0,10362,0,0,3,5,0,10767,0,0
+maps/2_player/SHANGRI-LA.map,1 and 40765,yes,8,3.0,3,5,0,11717,0,0,6,2,0,13886,0,0
+maps/2_player/Slime Cove.map,1 and 40765,no,8,3.0,5,3,0,8011,0,0,8,0,0,6692,0,0
+maps/2_player/Snowflake.map,1 and 40765,no,8,2.0,3,5,0,10828,0,0,5,3,0,6213,0,0
+maps/2_player/Somme.map,1 and 40765,no,8,4.5,1,6,1,21554,1,0,6,2,0,13945,0,0
+maps/2_player/Spanned Island.map,1 and 40765,yes,8,1.5,3,3,2,18055,2,0,5,2,1,16506,1,0
+maps/2_player/Spanner Isle.map,1 and 40765,no,8,-4.0,4,4,0,11549,0,0,0,8,0,10273,0,0
+maps/2_player/Spectacle Map.map,1 and 40765,yes,8,1.0,1,7,0,5788,0,0,2,6,0,4671,0,0
+maps/2_player/Split Island.map,1 and 40765,no,8,2.0,3,3,2,17875,2,0,6,2,0,13715,0,0
+maps/2_player/Squash Island.map,1 and 40765,yes,8,0.5,3,4,1,31330,0,1,3,3,2,31513,2,0
+maps/2_player/Stalingrad.map,1 and 40765,no,8,-2.5,4,3,1,17363,1,0,2,6,0,12392,0,0
+maps/2_player/STAR ISLANDS.map,1 and 40765,no,8,-1.0,2,6,0,10488,0,0,0,6,2,8070,2,0
+maps/2_player/SUN CANAL.map,1 and 40765,yes,8,1.0,0,0,8,30510,8,0,2,0,6,27298,6,0
+maps/2_player/Swan Cove.map,1 and 40765,yes,8,1.0,0,1,7,43604,4,3,1,0,7,41718,7,0
+maps/2_player/SWITCHBACK.map,1 and 40765,no,8,0.5,0,0,8,43139,7,1,1,0,7,34665,7,0
+maps/2_player/Tennis Island.map,1 and 40765,no,8,0.0,0,0,8,5756,8,0,0,0,8,6228,8,0
+maps/2_player/TRIANGLES.map,1 and 40765,yes,8,0.0,0,0,8,21049,8,0,0,0,8,18825,8,0
+maps/2_player/Tribe Islands.map,1 and 40765,no,8,-3.5,2,3,3,13875,3,0,0,8,0,7431,0,0
+maps/2_player/Triple Road.map,1 and 40765,yes,8,0.5,0,0,8,39708,4,4,2,1,5,30651,4,1
+maps/2_player/Turtle Atoll.map,1 and 40765,no,8,0.0,0,0,8,29083,8,0,0,0,8,28626,8,0
+maps/2_player/Up and Under.map,1 and 40765,no,8,-0.5,2,0,6,43557,5,1,1,0,7,33136,7,0
+maps/2_player/Vision Bridge.map,1 and 40765,no,8,1.5,3,2,3,27054,2,1,4,0,4,34068,1,3
+maps/2_player/VOLCANO ISLE.map,1 and 40765,no,8,0.0,3,3,2,13054,2,0,3,3,2,13822,2,0
+maps/2_player/Wedding Ring.map,1 and 40765,no,8,-1.0,4,4,0,6925,0,0,3,5,0,7362,0,0
+maps/2_player/Where Giants Have Fallen.map,1 and 40765,no,8,-4.0,5,3,0,10682,0,0,1,7,0,9779,0,0
+maps/2_player/Wing Cape.map,1 and 40765,no,8,3.0,2,2,4,6857,4,0,7,1,0,3058,0,0
+maps/2_player/Winniwo's Valley.map,1 and 40765,yes,8,0.0,0,0,8,21510,8,0,0,0,8,21422,8,0
+maps/2_player/ZERO WOOD.map,1 and 40765,no,8,-2.0,4,4,0,4351,0,0,2,6,0,3221,0,0
+maps/2_player/ASPHALT ROAD.map,73041,yes,4,-1.0,2,2,0,3679,0,0,1,3,0,2265,0,0
+maps/2_player/Burger Isle.map,73041,yes,4,-1.0,3,1,0,645,0,0,2,2,0,2003,0,0
+maps/2_player/Cat Island.map,73041,yes,4,0.0,2,2,0,3404,0,0,2,2,0,3074,0,0
+maps/2_player/COG ISLE.map,73041,yes,4,-0.5,1,3,0,2978,0,0,0,3,1,2592,1,0
+maps/2_player/Crater Isle.map,73041,yes,4,0.0,2,2,0,2199,0,0,2,2,0,3962,0,0
+maps/2_player/CROSSFIRE.map,73041,yes,4,-1.0,3,1,0,2465,0,0,2,2,0,3729,0,0
+maps/2_player/Deer Harbor.map,73041,yes,4,0.0,0,0,4,19266,4,0,0,0,4,17935,4,0
+maps/2_player/Double Bridge.map,73041,yes,4,0.0,0,0,4,8227,4,0,0,0,4,7390,4,0
+maps/2_player/Equal Island.map,73041,yes,4,1.0,2,2,0,6421,0,0,3,1,0,4138,0,0
+maps/2_player/Feline Basin.map,73041,yes,4,-1.0,1,3,0,1934,0,0,0,4,0,1812,0,0
+maps/2_player/Geometric Map.map,73041,yes,4,2.0,1,3,0,2654,0,0,3,1,0,3455,0,0
+maps/2_player/Graver Hill.map,73041,yes,4,-1.5,1,2,1,18336,1,0,0,4,0,18789,0,0
+maps/2_player/HOURGLASS ISLE.map,73041,yes,4,0.5,1,1,2,10989,2,0,2,1,1,8690,1,0
+maps/2_player/Lost River.map,73041,yes,4,-1.0,2,2,0,9750,0,0,0,2,2,11869,2,0
+maps/2_player/Mermaid.map,73041,yes,4,-0.5,2,0,2,15987,2,0,1,0,3,14681,3,0
+maps/2_player/Metro Map.map,73041,yes,4,-1.0,2,2,0,3436,0,0,1,3,0,4485,0,0
+maps/2_player/Mirror Islands.map,73041,yes,4,0.5,0,2,2,14096,2,0,0,1,3,14100,3,0
+maps/2_player/NORTH STAR.map,73041,yes,4,0.0,3,1,0,5279,0,0,3,1,0,2078,0,0
+maps/2_player/Rail Strait.map,73041,yes,4,0.0,2,2,0,3258,0,0,2,2,0,3010,0,0
+maps/2_player/RUBY KEYS.map,73041,yes,4,0.0,1,1,2,13778,2,0,1,1,2,12688,2,0
+maps/2_player/S LAND.map,73041,yes,4,2.0,2,2,0,11500,0,0,4,0,0,4711,0,0
+maps/2_player/SHANGRI-LA.map,73041,yes,4,0.0,2,2,0,8122,0,0,2,2,0,5922,0,0
+maps/2_player/TRIANGLES.map,73041,yes,4,0.0,0,0,4,10070,4,0,0,0,4,9615,4,0
+maps/2_player/Winniwo's Valley.map,73041,yes,4,0.0,0,0,4,10582,4,0,0,0,4,10824,4,0

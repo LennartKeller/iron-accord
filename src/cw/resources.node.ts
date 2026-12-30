@@ -28,6 +28,7 @@ function walk(dir: string, acc: string[] = []): string[] {
  */
 export const BASE_SCRIPTS = [
   'general/global.js',
+  'general/animation.js',
   'general/unit.js',
   'general/weapon.js',
   'general/movementtable.js',

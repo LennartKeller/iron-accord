@@ -3,6 +3,10 @@ export const GameEnums: Record<string, number> = {
   DamageFormula_AdvanceWars4: 0,
   DamageFormula_AdvanceWars1_3: 1,
 
+  RocketTarget_Money: 0,
+  RocketTarget_HpLowMoney: 1,
+  RocketTarget_HpHighMoney: 2,
+
   LuckDamageMode_Off: 0,
   LuckDamageMode_On: 1,
   LuckDamageMode_Average: 2,

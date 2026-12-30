@@ -69,3 +69,61 @@ describe('action feedback from resolved game actions', () => {
     expect(finish()).toEqual({ movement: undefined, effects: [] });
   });
 });
+
+describe('loaded APC', () => {
+  function convoy() {
+    const state = setup();
+    const apc = state.map.addUnit('APC', state.player, 1, 0);
+    apc.loadUnit(state.mover);
+    return { ...state, apc };
+  }
+
+  it.each(['neutral', 'enemy'])('cannot capture or build over a %s town', ownership => {
+    const { game, apc, map, enemy, mover } = convoy();
+    const tile = map.getTerrain(2, 0);
+    tile.loadBuilding('TOWN');
+    const town = tile.getBuilding()!;
+    const owner = ownership === 'neutral' ? null : enemy;
+    town.setOwner(owner);
+    const to = { x: 2, y: 0 };
+    const actions = game.availableActions(apc, to).map(option => option.id);
+    for (const id of ['ACTION_CAPTURE', 'ACTION_BUILD_TEMP_AIRPORT']) {
+      expect(actions).not.toContain(id);
+      expect(game.performAction(id, apc, to)).toBe(false);
+    }
+    expect(game.performAction('ACTION_WAIT', apc, to)).toBe(true);
+    expect(town.getOwner()).toBe(owner);
+    expect(apc.getLoadedUnit(0)).toBe(mover);
+    expect(apc.getCapturePoints()).toBe(0);
+  });
+
+  it('unloading onto a town spends the infantry without taking ownership', () => {
+    const { game, apc, map, mover } = convoy();
+    const tile = map.getTerrain(2, 0);
+    tile.loadBuilding('TOWN');
+    expect(game.unloadUnit(apc, 0, 2, 0)).toBe(true);
+    expect(mover.hasMoved).toBe(true);
+    expect(game.performAction('ACTION_CAPTURE', mover, { x: 2, y: 0 })).toBe(false);
+    expect(tile.getBuilding()!.getOwner()).toBeNull();
+  });
+
+  it('shows construction separately from capture and restores work on cancelled unload', () => {
+    const { game, apc, map, mover } = convoy();
+    const to = { x: 2, y: 0 };
+    function build() {
+      const finish = captureFeedback(game, [visible(apc)], apc, to);
+      expect(game.performAction('ACTION_BUILD_TEMP_AIRPORT', apc, to)).toBe(true);
+      return finish().effects.map(effect => effect.text);
+    }
+    expect(build()).toEqual(['BUILD 10/20']);
+    expect(map.getTerrain(2, 0).getBuilding()).toBeNull();
+    apc.hasMoved = false;
+    expect(game.moveForUnload(apc, 3, 0)).toBe(true);
+    expect(game.cancelUnloadMove()).toBe(true);
+    expect(apc.getCapturePoints()).toBe(10);
+    expect(build()).toEqual(['AIRFIELD BUILT']);
+    expect(map.getTerrain(2, 0).getBuilding()?.getBuildingID()).toBe('TEMPORARY_AIRPORT');
+    expect(apc.getLoadedUnit(0)).toBe(mover);
+    expect(apc.getAmmo1()).toBe(0);
+  });
+});

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
+import { STARTER_MAPS } from './src/maps/catalogue.ts';
 
 /** Only generated runtime assets belong in the site; data/ also holds training runs. */
 const runtimeEntries = ['scripts.json', 'scenes', 'sprites', 'colortables', 'sounds'];
@@ -42,9 +43,23 @@ export function runtimeDataAssets(dataDir = path.resolve('data')): Plugin {
 function pwaAssets(): Plugin {
   const entries = ['sw.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
   const PLACEHOLDER = '__BUILD_ID__';
+  let base = '/';
   return {
     name: 'iron-accord:pwa-assets',
-    apply: 'build',
+    configResolved(config) { base = config.base; },
+    // At the domain root Vite can fingerprint even a base-prefixed link and
+    // relocate the manifest into assets/. Its relative start URL, scope and
+    // icons would then all resolve in that directory. Insert these links
+    // after asset processing, using the same stable paths as the worker.
+    transformIndexHtml: {
+      order: 'post',
+      handler() {
+        return [
+          { tag: 'link', attrs: { rel: 'manifest', href: base + 'manifest.webmanifest' } },
+          { tag: 'link', attrs: { rel: 'apple-touch-icon', href: base + 'icons/apple-touch-icon.png' } },
+        ];
+      },
+    },
     generateBundle(_options, bundle) {
       const hash = crypto.createHash('sha256');
       for (const name of Object.keys(bundle).sort()) {
@@ -65,6 +80,16 @@ function pwaAssets(): Plugin {
         hash.update(contents);
       }
 
+      // Asset file names here already include both Vite hashes and the exact
+      // on-disk encoding of palette identifiers. No second encoding in the worker.
+      const starters = new Set(STARTER_MAPS.map(id => `scenes/${id}.json`));
+      const precache = [
+        '.', ...[...sources.keys()].filter(name => name !== 'sw.js'),
+        ...Object.keys(bundle).filter(name => /^assets\/.*\.(js|css)$/.test(name)
+          || /^(sprites|colortables)\//.test(name) || name === 'scripts.json'
+          || name === 'scenes/index.json' || starters.has(name)).sort(),
+      ];
+      hash.update(JSON.stringify(precache));
       const buildId = hash.digest('hex').slice(0, 12);
 
       for (const [entry, contents] of sources) {
@@ -76,7 +101,8 @@ function pwaAssets(): Plugin {
           if (!text.includes(PLACEHOLDER)) {
             this.error(`${entry} is missing the ${PLACEHOLDER} placeholder`);
           }
-          source = text.replaceAll(PLACEHOLDER, buildId);
+          if (!text.includes('__PRECACHE__')) this.error('Missing precache list in sw.js');
+          source = text.replaceAll(PLACEHOLDER, buildId).replace('__PRECACHE__', JSON.stringify(precache));
         }
         this.emitFile({ type: 'asset', fileName: entry, source });
       }

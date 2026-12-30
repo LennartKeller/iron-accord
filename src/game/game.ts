@@ -485,15 +485,17 @@ export class Game {
     // Remember where it came from: until a drop commits the unload, the move
     // is provisional. Without this a cancelled unload leaves the transport at
     // its destination, still unspent — free extra moves, once per cancel.
-    this.unloadOrigin = { unit: transport, x: transport.x, y: transport.y, fuel: transport.fuel };
+    this.unloadOrigin = { unit: transport, x: transport.x, y: transport.y,
+      fuel: transport.fuel, progress: transport.getCapturePoints() };
     transport.fuel = Math.max(0, transport.fuel - tile.cost);
     transport.moveUnitToField(x, y);
-    this.map.vision.update();
+    // Provisional movement must never reveal enemies or explore shrouded tiles.
+    // Only the drop or an ambush commits vision.
     return true;
   }
 
   /** A transport relocated by moveForUnload, until a drop commits the move. */
-  private unloadOrigin: { unit: Unit; x: number; y: number; fuel: number } | null = null;
+  private unloadOrigin: { unit: Unit; x: number; y: number; fuel: number; progress: number } | null = null;
 
   /**
    * Abandons an unload after moveForUnload: the transport returns to where it
@@ -509,6 +511,7 @@ export class Game {
     origin.unit.x = origin.x;
     origin.unit.y = origin.y;
     origin.unit.fuel = origin.fuel;
+    origin.unit.setCapturePoints(origin.progress);
     this.map.vision.update();
     return true;
   }
@@ -548,13 +551,15 @@ export class Game {
     });
   }
 
-  /** True when this tile can start production for the current player. */
-  canProduceAt(x: number, y: number): boolean {
+  /** A viewer is supplied for menus and planning only. Execution always
+   * checks the actual tile, including any concealed occupant. */
+  canProduceAt(x: number, y: number, viewer?: Player): boolean {
     if (this.over) return false;               // a decided game is read-only
     if (!Number.isInteger(x) || !Number.isInteger(y) || !this.map.onMap(x, y)) return false;
     const building = this.map.getTerrain(x, y).getBuilding();
     if (!building || building.getOwner() !== this.currentPlayer) return false;
-    if (this.map.getUnitAt(x, y)) return false;
+    const occupant = this.map.getUnitAt(x, y);
+    if (occupant && (!viewer || !occupant.isStealthed(viewer))) return false;
     // The building's action list is the gate, not its construction list.
     if (!building.canBuildUnits() || building.getConstructionList().length === 0) return false;
     // ACTION_BUILD_UNITS refuses production once the owner is at the cap.

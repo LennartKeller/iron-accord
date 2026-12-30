@@ -1,4 +1,5 @@
-import type { CommanderWarsMap, MapTile, MapUnit } from './mapreader.ts';
+import type { CommanderWarsMap, MapUnit } from './mapreader.ts';
+import type { SceneTerrain } from './scene.ts';
 import type { ScriptRegistry } from '../scripts/types.ts';
 import { GameMap, Terrain, BuildingHost, type SpriteIndex, type Unit } from '../host/index.ts';
 
@@ -43,27 +44,10 @@ export function loadIntoGameMap(
     player.isDefeated = sourcePlayer.isDefeated;
   });
 
-  const buildTerrain = (tile: MapTile, x: number, y: number): Terrain => {
-    const terrain = new Terrain(map, x, y, tile.terrainID);
-    terrain.palette = tile.palette;
-    if (tile.baseTerrain) terrain.baseTerrain = buildTerrain(tile.baseTerrain, x, y);
-    // Terrain::init() is where a script assigns its default biome palette when
-    // the map did not store one; without it, mask sprites have nothing to
-    // recolour through and render as raw palette indices.
-    try { registry[tile.terrainID]?.init?.(terrain, map); } catch { /* optional */ }
-    // game/terrain.cpp: Terrain::deserializer runs init() and only then reads
-    // the stored hit points, which replace init's when both are positive — so
-    // for anything destructible the file has the last word. Setting them first
-    // let init() put a half-broken weld back to full strength.
-    if (tile.hp > 0 && terrain.hp > 0) terrain.hp = tile.hp;
-    applyPaletteGroup(terrain, registry, mapPaletteGroup);
-    return terrain;
-  };
-
   for (let y = 0; y < source.header.height; y++) {
     for (let x = 0; x < source.header.width; x++) {
       const tile = source.tiles[y][x];
-      const terrain = buildTerrain(tile, x, y);
+      const terrain = buildTerrain(map, tile, x, y, mapPaletteGroup);
 
       if (tile.building) {
         const owner = tile.building.playerID >= 0 ? map.getPlayer(tile.building.playerID) ?? null : null;
@@ -91,6 +75,26 @@ export function loadIntoGameMap(
   return map;
 }
 
+export function buildTerrain(
+  map: GameMap, tile: SceneTerrain, x: number, y: number, mapPaletteGroup = DEFAULT_MAP_PALETTE_GROUP,
+): Terrain {
+  const registry = map.registry;
+  const terrain = new Terrain(map, x, y, tile.terrainID);
+  terrain.palette = tile.palette;
+  if (tile.baseTerrain) terrain.baseTerrain = buildTerrain(map, tile.baseTerrain, x, y, mapPaletteGroup);
+  // Terrain::init() is where a script assigns its default biome palette when
+  // the map did not store one; without it, mask sprites have nothing to
+  // recolour through and render as raw palette indices.
+  try { registry[tile.terrainID]?.init?.(terrain, map); } catch { /* optional */ }
+  // game/terrain.cpp: Terrain::deserializer runs init() and only then reads
+  // the stored hit points, which replace init's when both are positive — so
+  // for anything destructible the file has the last word. Setting them first
+  // let init() put a half-broken weld back to full strength.
+  if (tile.hp > 0 && terrain.hp > 0) terrain.hp = tile.hp;
+  applyPaletteGroup(terrain, registry, mapPaletteGroup);
+  return terrain;
+}
+
 /**
  * game/unit.cpp: Unit::deserializer — initUnit() (our Unit constructor, which
  * runs the unit script's init) fires first, then the stored fields override
@@ -98,7 +102,7 @@ export function loadIntoGameMap(
  * is the editor's "untouched" sentinel: the C++ refills to max in that case,
  * which is exactly what init just did, so we keep the script default.
  */
-function buildUnit(map: GameMap, stored: MapUnit, x: number, y: number): Unit | null {
+export function buildUnit(map: GameMap, stored: MapUnit, x: number, y: number): Unit | null {
   const owner = map.getPlayer(stored.playerID);
   if (!owner) return null;
   const unit = map.addUnit(stored.unitID, owner, x, y);
@@ -167,6 +171,12 @@ function applyPaletteGroup(terrain: Terrain, registry: ScriptRegistry, group: nu
   if (palette) terrain.palette = palette;
 }
 
+function resolveNames(map: GameMap, layers: { id: string }[]) {
+  const index = map.spriteIndex;
+  if (!index?.resolveName) return;
+  for (const layer of layers) if (!index.has(layer.id)) layer.id = index.resolveName(layer.id);
+}
+
 /**
  * Runs each building script's loadSprites(building, neutral, map).
  *
@@ -182,6 +192,7 @@ export function resolveBuildingSprites(map: GameMap, registry: ScriptRegistry): 
       const script = registry[building.getBuildingID()];
       const neutral = building.getOwnerID() < 0;
       try { script?.loadSprites?.(building, neutral, map); } catch { /* needs an API we lack */ }
+      resolveNames(map, building.sprites);
     }
   }
 }
@@ -197,13 +208,23 @@ export function resolveUnitSprites(map: GameMap, registry: ScriptRegistry): void
     unit.sprites.length = 0;
     const script = registry[unit.getUnitID()];
     try { script?.loadSprites?.(unit, map); } catch { /* needs an API we lack */ }
+    resolveNames(map, unit.sprites);
   }
 }
 
-function resolveTile(terrain: Terrain, registry: ScriptRegistry, map: GameMap): void {
+export function resolveTile(terrain: Terrain, registry: ScriptRegistry, map: GameMap): void {
+  terrain.sprites.length = 0;
   if (terrain.baseTerrain) resolveTile(terrain.baseTerrain, registry, map);
   const script = registry[terrain.terrainID];
   if (!script) return;
   try { script.loadBaseSprite?.(terrain, map); } catch { /* script needs an API we lack */ }
   try { script.loadOverlaySprite?.(terrain, map); } catch { /* ditto */ }
+  resolveNames(map, terrain.sprites);
+  // BEACH asks for the same biome edges as SEA, omitting the +mask suffix.
+  // Keep the layer's palette, and prefer the named sprite if one exists.
+  if (terrain.terrainID === 'BEACH') for (const layer of terrain.sprites) {
+    if (layer.kind === 'overlay' && !map.spriteExists(layer.id) && map.spriteExists(layer.id + '+mask')) {
+      layer.id += '+mask';
+    }
+  }
 }

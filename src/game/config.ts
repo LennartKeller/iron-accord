@@ -1,3 +1,4 @@
+import type { Scene } from '../maps/scene.ts';
 import { GameEnums } from '../host/index.ts';
 
 /** How a seat is played. AI kinds are resolved by name against the agent registry. */
@@ -20,6 +21,8 @@ export interface GameConfig {
    * unset one.
    */
   startingFunds: number;
+  /** Preserve unequal starting balances until a common amount is selected. */
+  mapFunds?: boolean;
   /** Multiplies every building's income. */
   fundsModifier: number;
   /**
@@ -99,4 +102,14 @@ export function defaultConfig(seatCount: number, armies: string[], startingFunds
       controller: 'human' as SeatController,
     })),
   });
+}
+
+/** Preserve allied groups while mapping sparse editor team IDs to the setup selector. */
+export function sceneConfig(scene: Pick<Scene, 'players'>): GameConfig {
+  const { players } = scene;
+  const config = defaultConfig(players.length, players.map(p => p.army), players[0]?.funds);
+  const teams = [...new Set(players.map(p => p.team))];
+  if (teams.length > 1) config.seats.forEach((seat, i) => { seat.team = teams.indexOf(players[i].team); });
+  if (players.some(p => p.funds !== config.startingFunds)) config.mapFunds = true;
+  return config;
 }

@@ -7,6 +7,7 @@ import type { ScriptRegistry } from '../scripts/types.ts';
 
 export interface SpriteIndex {
   has(spriteID: string): boolean;
+  resolveName?(spriteID: string): string;
 }
 
 /**
@@ -326,6 +327,14 @@ export class GameMap {
     owner.units.push(unit);
     this.unitIndexDirty = true;
     return unit;
+  }
+
+  /** For forecasts and icons only. Never occupies the tile, joins a roster
+   * or consumes the identity that the next real order needs for replay. */
+  previewUnit(unitID: string, owner: Player, x = 0, y = 0): Unit {
+    const counter = this.unitUidCounter;
+    try { return new Unit(this, unitID, owner, x, y); }
+    finally { this.unitUidCounter = counter; }
   }
 
   /** game/gamemap.cpp: GameMap::spawnUnit — the signature scripts expect. */

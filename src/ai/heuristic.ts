@@ -1,7 +1,8 @@
 import type { Agent } from './agent.ts';
 import type { GameEnvironment } from './environment.ts';
 import type { ActionDescriptor } from './actions.ts';
-import type { Unit, Player } from '../host/index.ts';
+import { GameEnums, type Unit, type Player } from '../host/index.ts';
+import { isKnownBuilding } from './cw/visibility.ts';
 import { computeMovementRange } from '../game/pathfinding.ts';
 import {
   unitValue, buildingValue, buildThreatMap, captureTargets, canCapture,
@@ -130,6 +131,7 @@ export class HeuristicAgent implements Agent {
   private readonly mobility = new Map<string, boolean>();
   /** Matchup value per unit id and build tile; see matchupValue. */
   private readonly matchups = new Map<string, number>();
+  private readonly refusedSites = new Set<number>();
   private readonly exploration: ExplorationOptions | null;
   private rngState: number;
 
@@ -162,6 +164,13 @@ export class HeuristicAgent implements Agent {
   beginTurn(env: GameEnvironment): void {
     this.context = null;
     this.contextPlayer = env.currentPlayer;
+    this.matchups.clear();
+    this.mobility.clear();
+    this.refusedSites.clear();
+  }
+
+  rejectBuild({ at }: Extract<ActionDescriptor, { kind: 'build' }>): void {
+    this.refusedSites.add(at.y * 65536 + at.x);
   }
 
   /**
@@ -177,7 +186,7 @@ export class HeuristicAgent implements Agent {
     for (let y = 0; y < env.game.map.height && !enemyHq; y++) {
       for (let x = 0; x < env.game.map.width; x++) {
         const building = env.game.map.getTerrain(x, y).getBuilding();
-        if (building?.getBuildingID() !== 'HQ') continue;
+        if (building?.getBuildingID() !== 'HQ' || !isKnownBuilding(building, player)) continue;
         const owner = building.getOwner();
         if (owner && player.isEnemy(owner)) { enemyHq = { x, y }; break; }
       }
@@ -292,7 +301,7 @@ export class HeuristicAgent implements Agent {
   ): number {
     if (action.kind !== 'unit') return 0;
     const building = env.game.map.getTerrain(action.to.x, action.to.y).getBuilding();
-    if (!building) return 0;
+    if (!building || !isKnownBuilding(building, context.self)) return 0;
 
     const value = buildingValue(building);
     // Progress this tick as a fraction of the 20 points needed.
@@ -365,6 +374,7 @@ export class HeuristicAgent implements Agent {
 
     let value = 0;
     for (const other of env.game.map.units) {
+      if (other.isStealthed(context.self)) continue;
       const distance = Math.abs(other.x - aim.x) + Math.abs(other.y - aim.y);
       if (distance > 2) continue;
       const damage = Math.min(3, other.getHp());
@@ -404,11 +414,26 @@ export class HeuristicAgent implements Agent {
     // take: it blocks our own infantry indefinitely, which is how the first
     // version of this agent stalemated every game it should have won.
     const building = env.game.map.getTerrain(x, y).getBuilding();
-    if (building && isCapturable(building) && building.getOwner() !== context.self && !canCapture(unit)) {
+    if (building && isKnownBuilding(building, context.self) && isCapturable(building)
+      && building.getOwner() !== context.self && !canCapture(unit)) {
       score -= buildingValue(building) * 0.5;
     }
 
-    score += terrainDefence(env.game, unit, x, y) * this.weights.coverWeight;
+    if (context.self.getFieldVisibleType(x, y) !== GameEnums.VisionType_Shrouded) {
+      score += terrainDefence(env.game, unit, x, y) * this.weights.coverWeight;
+    }
+    // When no target has been discovered, scout the edge of known territory.
+    // Count only unknown squares, never the objects occupying them.
+    if (!context.captures.length && env.game.map.rules.fogMode === GameEnums.Fog_OfShroud) {
+      const radius = Math.max(1, unit.getVision());
+      for (let dy = -radius; dy <= radius; dy++) {
+        const span = radius - Math.abs(dy);
+        for (let dx = -span; dx <= span; dx++) {
+          if (env.game.map.onMap(x + dx, y + dy)
+            && context.self.getFieldVisibleType(x + dx, y + dy) === GameEnums.VisionType_Shrouded) score += 35;
+        }
+      }
+    }
     score -= this.exposure(context, unit, { x, y });
 
     // A hurt unit should value safety more than progress.
@@ -470,12 +495,9 @@ export class HeuristicAgent implements Agent {
     if (cached !== undefined) return cached;
 
     const map = env.game.map;
-    const uidBefore = map.getUnitUidCounter();
-    const probe = map.addUnit(unitId, owner, at.x, at.y);
+    const probe = map.previewUnit(unitId, owner, at.x, at.y);
     // More than its own tile means it can actually leave.
     const mobile = computeMovementRange(map, probe).tiles.size > 1;
-    map.removeUnit(probe);
-    map.setUnitUidCounter(uidBefore);
     this.mobility.set(cacheKey, mobile);
     return mobile;
   }
@@ -508,8 +530,7 @@ export class HeuristicAgent implements Agent {
 
     let score = 0;
     if (enemies.length > 0) {
-      const uidBefore = map.getUnitUidCounter();
-      const probe = map.addUnit(unitId, owner, at.x, at.y);
+      const probe = map.previewUnit(unitId, owner, at.x, at.y);
       let total = 0;
       for (const enemy of enemies) {
         // Base damage is a percentage of a full-health unit's value.
@@ -518,8 +539,6 @@ export class HeuristicAgent implements Agent {
         total += enemy.getCosts() * ours - probe.getCosts() * theirs;
       }
       score = total / enemies.length;
-      map.removeUnit(probe);
-      map.setUnitUidCounter(uidBefore);
     }
     this.matchups.set(key, score);
     return score;
@@ -528,7 +547,7 @@ export class HeuristicAgent implements Agent {
   private scoreBuild(
     env: GameEnvironment, context: TurnContext, action: ActionDescriptor,
   ): number {
-    if (action.kind !== 'build') return 0;
+    if (action.kind !== 'build' || this.refusedSites.has(action.at.y * 65536 + action.at.x)) return 0;
     const player = context.self;
     const cost = this.buildCost(env, action);
     if (cost <= 0 || player.funds - cost < this.weights.reserveFunds) return 0;
@@ -536,7 +555,8 @@ export class HeuristicAgent implements Agent {
     if (!this.canEverMove(env, action.unitId, player, action.at)) return 0;
 
     const capturers = player.units.filter(canCapture).length;
-    const wantsCapturers = context.captures.length > 0 && capturers < 2 + context.captures.length / 3;
+    const wantsCapturers = (context.captures.length > 0 || env.game.map.rules.fogMode === GameEnums.Fog_OfShroud)
+      && capturers < 2 + context.captures.length / 3;
 
     const script = env.game.registry[action.unitId];
     const isFoot = Array.isArray(script?.actionList) && script.actionList.includes('ACTION_CAPTURE');

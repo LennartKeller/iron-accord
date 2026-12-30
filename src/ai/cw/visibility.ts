@@ -15,10 +15,5 @@ export function isKnownBuilding(building: BuildingHost, player: Player): boolean
 
 /** Match production eligibility using apparent occupancy; execution still rejects real blockers. */
 export function apparentCanProduceAt(game: Game, x: number, y: number): boolean {
-  if (game.over || !Number.isInteger(x) || !Number.isInteger(y) || !game.map.onMap(x, y)) return false;
-  const building = game.map.getTerrain(x, y).getBuilding();
-  if (!building || building.getOwner() !== game.currentPlayer || visibleUnitAt(game.map, game.currentPlayer, x, y)
-    || !building.canBuildUnits() || building.getConstructionList().length === 0) return false;
-  const limit = game.map.getGameRules().getUnitLimit();
-  return limit <= 0 || game.currentPlayer.units.length < limit;
+  return game.canProduceAt(x, y, game.currentPlayer);
 }

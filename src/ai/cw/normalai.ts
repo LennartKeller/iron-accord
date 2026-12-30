@@ -2,11 +2,11 @@ import type { Agent } from '../agent.ts';
 import type { ActionDescriptor } from '../actions.ts';
 import type { GameEnvironment } from '../environment.ts';
 import type { Game } from '../../game/game.ts';
-import { MAX_UNIT_HP, Unit, type BuildingHost, type Player } from '../../host/index.ts';
+import { MAX_UNIT_HP, type Unit, type BuildingHost, type Player } from '../../host/index.ts';
 import { computeMovementRange, key } from '../../game/pathfinding.ts';
 import { apparentCanProduceAt, isKnownBuilding, visibleUnitAt } from './visibility.ts';
 import { CoreAI } from './coreai.ts';
-import { ProductionSystem } from './production.ts';
+import { ProductionSystem, type ProductionPriority } from './production.ts';
 import { moveFlares, moveOoziums, moveBlackBombs } from './special-actions.ts';
 import { selectMovementAction } from './movement-actions.ts';
 import { selectBuildingAction } from './building-actions.ts';
@@ -56,6 +56,7 @@ interface CaptureInfo { x: number; y: number; unitIdx: number; farAway: boolean 
 
 export interface NormalAiOptions {
   config?: Partial<NormalAiConfig>;
+  productionPriority?: ProductionPriority;
   name?: string;
   /** Seeds the tie-breaking, so a match reproduces. */
   seed?: number;
@@ -87,6 +88,9 @@ export class NormalAi implements Agent {
   private virtualDamageInitialized = false;
   private rngState: number;
   private savedProduction: unknown;
+  private beforePurchase: unknown;
+  private purchaseTurn = '';
+  private refusedSites = new Set<number>();
   /** Far-away capture targets already claimed this turn. */
   private usedFarAwayBuildings: Point[] = [];
   /**
@@ -96,6 +100,7 @@ export class NormalAi implements Agent {
    * single turn and never reaches the rest of the distribution.
    */
   private readonly production: ProductionSystem;
+  private readonly productionPriority?: ProductionPriority;
 
   constructor(options: NormalAiOptions = {}) {
     this.config = { ...NORMAL_AI_DEFAULTS, ...options.config };
@@ -107,21 +112,35 @@ export class NormalAi implements Agent {
     mixed = Math.imul(mixed ^ (mixed >>> 16), 0x85ebca6b);
     mixed = Math.imul(mixed ^ (mixed >>> 13), 0xc2b2ae35);
     this.rngState = (mixed ^ (mixed >>> 16)) >>> 0 || 1;
+    this.productionPriority = options.productionPriority;
     this.production = new ProductionSystem(() => this.random());
   }
 
   /** Turn-local searches are rebuilt against the restored board; purchase history survives. */
   saveState(): unknown {
-    return { rngState: this.rngState, production: this.savedProduction ?? this.production.saveState() };
+    return { rngState: this.rngState, production: this.savedProduction ?? this.production.saveState(),
+      ...(this.refusedSites.size ? { purchaseTurn: this.purchaseTurn, refusedSites: [...this.refusedSites] } : {}) };
   }
 
   loadState(value: unknown): void {
     if (!value || typeof value !== 'object') return;
-    const state = value as { rngState?: unknown; production?: unknown };
+    const state = value as { rngState?: unknown; production?: unknown; purchaseTurn?: unknown; refusedSites?: unknown };
     if (typeof state.rngState !== 'number' || !Number.isInteger(state.rngState)
       || state.rngState < 0 || state.rngState > 0xffffffff) return;
     this.rngState = state.rngState;
     this.savedProduction = state.production;
+    this.beforePurchase = undefined;
+    this.purchaseTurn = typeof state.purchaseTurn === 'string' ? state.purchaseTurn : '';
+    this.refusedSites = new Set(Array.isArray(state.refusedSites)
+      ? state.refusedSites.filter(Number.isSafeInteger).slice(0, 256) : []);
+  }
+
+  rejectBuild(action: Extract<ActionDescriptor, { kind: 'build' }>): void {
+    // The policy advances its queue as soon as it *proposes* a purchase.
+    // Restore it before asking for another site, even on a mid-turn reload.
+    if (this.beforePurchase !== undefined) this.savedProduction = this.beforePurchase;
+    this.beforePurchase = undefined;
+    this.refusedSites.add(action.at.y * 65536 + action.at.x);
   }
 
   /** xorshift32, so tie-breaks reproduce from a seed. */
@@ -149,8 +168,9 @@ export class NormalAi implements Agent {
     this.usedTransportSystem = false;
     this.virtualDamageInitialized = false;
     this.usedFarAwayBuildings = [];
-
-
+    const turn = `${game.day}:${game.currentPlayerIndex}`;
+    if (turn !== this.purchaseTurn) this.refusedSites.clear();
+    this.purchaseTurn = turn;
   }
 
   private targetOptions(): TargetScoringOptions {
@@ -873,15 +893,17 @@ export class NormalAi implements Agent {
       production.loadState(this.savedProduction, player, owned);
       this.savedProduction = undefined;
     }
+    this.beforePurchase = production.saveState();
     const action = production.chooseAction(
       game, this.core!, owned, enemyUnits, enemyBuildings,
-      (at, unitId) => this.canBuildHere(game, player, at, unitId));
+      (at, unitId) => this.canBuildHere(game, player, at, unitId), this.productionPriority);
     if (action === null) this.aiStep = AISteps.buildUnits + 1;
     return action;
   }
 
   /** Affordable, offered by this factory, and able to actually leave it. */
   private canBuildHere(game: Game, player: Player, at: Point, unitId: string): boolean {
+    if (this.refusedSites.has(at.y * 65536 + at.x)) return false;
     if (!apparentCanProduceAt(game, at.x, at.y)) return false;
     const building = game.map.getTerrain(at.x, at.y).getBuilding();
     if (building === null) return false;
@@ -891,13 +913,8 @@ export class NormalAi implements Agent {
     // Keep the dummy off the board: installing it on an apparently empty
     // factory could overwrite an unseen occupant. Ignore transient blockers
     // when checking whether the unit can ever leave this terrain.
-    const uidBefore = map.getUnitUidCounter();
-    try {
-      const probe = new Unit(map, unitId, player, at.x, at.y);
-      return computeMovementRange(map, probe, { ignoreEnemies: 'all', visibilityPlayer: player }).tiles.size > 1;
-    } finally {
-      map.setUnitUidCounter(uidBefore);
-    }
+    const probe = map.previewUnit(unitId, player, at.x, at.y);
+    return computeMovementRange(map, probe, { ignoreEnemies: 'all', visibilityPlayer: player }).tiles.size > 1;
   }
 
   /**

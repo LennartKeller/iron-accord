@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cwRoot } from './resources.node.ts';
 import type { SpriteIndex } from '../host/index.ts';
+import { spriteNames } from '../maps/sprite-names.ts';
 
 export interface SpriteEntry {
   /** Absolute path to the PNG. */
@@ -52,5 +53,5 @@ export function buildSpriteIndex(): Map<string, SpriteEntry> {
 }
 
 export function asSpriteIndex(index: Map<string, SpriteEntry>): SpriteIndex {
-  return { has: (id: string) => index.has(id) };
+  return { has: (id: string) => index.has(id), resolveName: spriteNames(index.keys()) };
 }

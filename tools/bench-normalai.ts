@@ -4,6 +4,7 @@
  *   npx vite-node tools/bench-normalai.ts
  *   NODES=400 MODEL=models/value.onnx npx vite-node tools/bench-normalai.ts
  *   ONLY=net (the net series alone) or ONLY=coordinated, after the mirrors
+ *   MAPS=standard ONLY=coordinated SEED=1 node tools/bench-normalai.ts
  *
  * The point of the port was an opponent authored outside this project, so that
  * "0.867 against greedy" finally has an external referent. Structure follows
@@ -29,6 +30,8 @@ import { TRAIN_MAPS, VALIDATION_MAPS } from './tune-ai.ts';
 import type { Agent } from '../src/ai/agent.ts';
 
 const { registry, animations, rng } = bootstrap();
+const matchSeed = Number(process.env.SEED ?? 1);
+if (!Number.isSafeInteger(matchSeed)) throw Error('SEED must be an integer');
 const nodeBudget = Number(process.env.NODES ?? 400);
 const budget = Number(process.env.BUDGET_MS ?? 250);
 const maxPerLayer = Number(process.env.MAX_PER_LAYER ?? 36);
@@ -95,22 +98,24 @@ async function duel(file: string, seed: number, fog: number, left: Side, right: 
     : [agentFor(right, seed), agentFor(left, seed)];
   const started = Date.now();
   const result = await playMatch(env, agents, { maxSteps: 6000 });
-  return { winner: result.winner, ms: Date.now() - started, reason: result.reason };
+  return { ...result, ms: Date.now() - started };
 }
 
 async function series(label: string, left: Side, right: Side, maps: string[], fogs: number[]) {
   const tally = new Map<number, { wins: number; losses: number; draws: number; ms: number }>();
   for (const fog of fogs) tally.set(fog, { wins: 0, losses: 0, draws: 0, ms: 0 });
   let stepLimited = 0;
+  let steps = 0;
 
   for (const file of maps) {
     for (const fog of fogs) {
       for (const seat of [0, 1]) {
-        const r = await duel(file, 1, fog, left, right, seat);
+        const r = await duel(file, matchSeed, fog, left, right, seat);
+        steps += r.steps;
         const t = tally.get(fog)!;
         t.ms += r.ms;
         if (r.reason === 'step-limit') stepLimited++;
-        if (r.winner === null) t.draws++;
+        if (r.winner === null || r.winner < 0) t.draws++;
         else if (r.winner === seat) t.wins++;
         else t.losses++;
       }
@@ -127,7 +132,7 @@ async function series(label: string, left: Side, right: Side, maps: string[], fo
     return `${fog === GameEnums.Fog_Off ? 'off' : 'war'} ${((t.wins + t.draws / 2) / n).toFixed(3)}`;
   }).join('  ');
   console.log(`${label.padEnd(30)} ${wins}W ${losses}L ${draws}D  rate ${rate.toFixed(3)}  ` +
-    `[fog ${split}]  n=${played}  ${(ms / played / 1000).toFixed(1)}s/match` +
+    `[fog ${split}]  n=${played}  ${steps} orders  ${(ms / played / 1000).toFixed(1)}s/match` +
     (stepLimited > 0 ? `  STEP-LIMITED ${stepLimited}` : ''));
   return rate;
 }
@@ -139,15 +144,20 @@ async function series(label: string, left: Side, right: Side, maps: string[], fo
  * standard error near 0.1 -- which cannot separate anything.
  */
 const mapsFile = process.env.MAPS_FILE ?? 'data/heldout-maps.json';
-const maps = process.env.MAPS === 'all'
-  ? [...TRAIN_MAPS, ...VALIDATION_MAPS]
-  : (fs.existsSync(mapsFile) ? JSON.parse(fs.readFileSync(mapsFile, 'utf8')) as string[]
-    : VALIDATION_MAPS);
+function benchmarkMaps(): string[] {
+  if (process.env.MAPS === 'standard') {
+    return fs.readdirSync(path.join(cwRoot(), 'maps', '2_player'))
+      .filter(file => file.endsWith('.map')).sort().map(file => 'maps/2_player/' + file);
+  }
+  if (process.env.MAPS === 'all') return [...TRAIN_MAPS, ...VALIDATION_MAPS];
+  return fs.existsSync(mapsFile) ? JSON.parse(fs.readFileSync(mapsFile, 'utf8')) as string[] : VALIDATION_MAPS;
+}
+const maps = benchmarkMaps();
 const fogs = [GameEnums.Fog_Off, GameEnums.Fog_OfWar];
 
 console.log(`model ${evaluator ? modelPath : '(none found -- net series skipped)'}`);
 console.log(`${nodeBudget} nodes/turn, maxPerLayer ${maxPerLayer}, reply ${replyActions}, ` +
-  `${maps.length} maps, both fog modes\n`);
+  `${maps.length} maps, both fog modes, seed ${matchSeed}\n`);
 
 // If a mirror duel is not exactly 0.500 the harness is biased and nothing below
 // it means anything.

@@ -1,79 +1,27 @@
-/*
- * Service worker.
- *
- * Two different caching problems here, handled differently:
- *
- *   - Sprites, colour tables and the script bundle never change for a given
- *     build and are small (~1.5 MB together), so they are precached on install
- *     and served cache-first. That is what makes the game start offline.
- *   - Scenes are 570 files and 6.4 MB. Precaching all of them would be a rude
- *     first-run download for maps you may never open, so they are cached as you
- *     play them.
- *
- * The build's own assets are hashed, so their names are not knowable to a
- * static worker; they are cached on first use instead.
- */
-/*
- * The cache name carries a build id, substituted by the pwaAssets plugin from
- * a hash of the bundle and of data/.
- *
- * Data files live at stable URLs and are served cache-first, so nothing else
- * would ever dislodge them: an installed app would keep serving the scripts
- * and scenes it first downloaded, however many times the site is redeployed.
- * Tying the cache name to the build means a deploy that changes them produces
- * a different worker, which reinstalls and refetches; a deploy that does not
- * leaves the id alone and costs returning players nothing.
- */
-const VERSION = 'iron-accord-__BUILD_ID__';
-const SHELL = `${VERSION}-shell`;
-const DATA = `${VERSION}-data`;
-
-/** Everything is relative to the worker's own scope, so subpath hosting works. */
-const scoped = (relativePath) => new URL(relativePath, self.registration.scope).toString();
+/* Vite supplies the exact emitted paths, including hashed modules and CSS. */
+const PRECACHE = __PRECACHE__;
+const SCOPE = self.registration.scope;
+const PREFIX = `iron-accord:${SCOPE}:`;
+const VERSION = `${PREFIX}__BUILD_ID__`;
+const scoped = path => new URL(path, SCOPE).href;
+const installed = new Set(PRECACHE.map(scoped));
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const cache = await caches.open(SHELL);
-    await cache.addAll([
-      scoped('.'),
-      scoped('manifest.webmanifest'),
-      scoped('icons/icon-192.png'),
-      scoped('icons/icon-512.png'),
-    ].map(url => new Request(url, { cache: 'reload' })));
-
-    // The asset lists are data, so the worker does not need regenerating when
-    // the sprite set changes.
-    const data = await caches.open(DATA);
-    const precache = [scoped('scripts.json'), scoped('scenes/index.json'), scoped('sprites/index.json')];
-    await data.addAll(precache);
-
-    for (const [indexPath, prefix] of [['sprites/index.json', 'sprites/'], ['colortables/index.json', 'colortables/']]) {
-      try {
-        const response = await fetch(scoped(indexPath));
-        if (!response.ok) continue;
-        const listing = await response.json();
-        const names = Array.isArray(listing) ? listing : Object.keys(listing);
-        const urls = names.map(name => scoped(`${prefix}${encodeName(name)}.png`));
-        // Chunked: addAll rejects the whole batch if any single request fails.
-        for (let i = 0; i < urls.length; i += 50) {
-          await data.addAll(urls.slice(i, i + 50)).catch(() => {});
-        }
-      } catch { /* offline install: runtime caching will fill in */ }
+    const cache = await caches.open(VERSION);
+    // Keep requests bounded. A partial installation must not replace the last
+    // working offline build. All other maps cache on their first visit.
+    for (let i = 0; i < PRECACHE.length; i += 40) {
+      await cache.addAll(PRECACHE.slice(i, i + 40).map(path => new Request(scoped(path), { cache: 'reload' })));
     }
     await self.skipWaiting();
   })());
 });
 
-/** Mirrors assetFileName in src/cw/assetname.ts. */
-function encodeName(id) {
-  return id.replace(/[^A-Za-z0-9._-]/g, c => `~${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
-}
-
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    const keep = new Set([SHELL, DATA]);
     for (const key of await caches.keys()) {
-      if (!keep.has(key)) await caches.delete(key);
+      if (key.startsWith(PREFIX) && key !== VERSION) await caches.delete(key);
     }
     await self.clients.claim();
   })());
@@ -81,42 +29,31 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const request = event.request;
-  if (request.method !== 'GET') return;
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  // Navigations: network first so a new build is picked up, cache as fallback.
-  if (request.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
-        // Only a real page is worth keeping: caching a 404 or a redirect here
-        // makes every later offline launch serve that error instead.
-        if (response.ok && response.type === 'basic') {
-          (await caches.open(SHELL)).put(scoped('.'), response.clone());
-        }
-        return response;
-      } catch {
-        return (await caches.match(scoped('.'))) ?? Response.error();
-      }
-    })());
-    return;
-  }
-
-  // Everything else: cache first, filling the cache on a miss.
+  if (request.method !== 'GET' || !request.url.startsWith(SCOPE) || request.headers.has('range')) return;
   event.respondWith((async () => {
-    const cached = await caches.match(request);
+    const cache = await caches.open(VERSION);
+    if (request.mode === 'navigate') {
+      // Keep the installed HTML paired with its own bundle until activation.
+      try { return await fetch(request); }
+      catch { return (await cache.match(scoped('.'))) ?? Response.error(); }
+    }
+    // Vite sends Vary: Origin. A module requested by <script crossorigin>
+    // carries Origin while the worker's own install fetch doesn't. The files
+    // in the build manifest are identical for every same-origin caller.
+    const cached = await cache.match(request, { ignoreVary: installed.has(request.url) });
     if (cached) return cached;
     try {
       const response = await fetch(request);
-      if (response.ok) {
-        const bucket = /\/(sprites|colortables|scenes)\//.test(url.pathname) || url.pathname.endsWith('scripts.json')
-          ? DATA : SHELL;
-        (await caches.open(bucket)).put(request, response.clone());
+      if (response.ok && response.type === 'basic' && !response.redirected
+          && !response.headers.get('content-type')?.includes('text/html')) {
+        // Storage failures must not break online play.
+        try { await cache.put(request, response.clone()); } catch { /* quota */ }
       }
       return response;
     } catch {
-      return Response.error();
+      // Consumers can handle an uncached map or sound just like any other
+      // unsuccessful request, including in WebKit when the server is gone.
+      return new Response('Unavailable offline', { status: 503 });
     }
   })());
 });

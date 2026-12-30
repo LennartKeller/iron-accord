@@ -333,3 +333,87 @@ select, .setup input {
 @media (min-width: 740px) and (pointer: coarse) {
   .bar .chip, .picker__head .chip { min-height: 44px; min-width: 44px; }
 }
+
+/* Map browser */
+#picker[open], #setup[open], #report[open] {
+  display: flex; flex-direction: column; max-height: 88dvh;
+}
+#picker { width: min(660px, 94vw); }
+#picker .picker__head input { min-width: 0; }
+#picker .filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; border: 0; }
+#picker .filters label { align-items: stretch; flex-direction: column; gap: 4px; }
+#picker .filters select { min-width: 0; width: 100%; color: var(--text); }
+.filter-tags, .result-count { display: flex; align-items: center; padding: 0 12px; gap: 6px; flex-wrap: wrap; }
+.filter-tags .chip { font-size: 12px; padding: 6px 10px; min-height: 32px; }
+.result-count { padding-block: 8px; border-bottom: 1px solid var(--line); }
+#clearFilters { background: none; border: 0; cursor: pointer; color: #8bc6ff; font-size: 12px; padding: 4px 0; }
+#list { flex: 1 1 auto; min-height: 0; max-height: none; overscroll-behavior: contain; }
+#list li { display: flex; align-items: center; content-visibility: auto; contain-intrinsic-size: auto 84px; }
+#list .map-choice { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#list .map-star { width: 48px; height: 48px; padding: 0; color: var(--muted); justify-content: center; font-size: 23px; }
+#list .map-star[aria-pressed="true"] { color: #ffc966; }
+@media (max-width: 520px) {
+  #picker .filters { grid-template-columns: 1fr 1fr; }
+  .filter-tags { display: grid; grid-template-columns: 1fr 1fr; }
+  #list .map-choice { padding: 10px; font-size: 13px; }
+}
+@media (max-height: 525px) {
+  #picker[open] { max-height: 96dvh; overflow-y: auto; }
+  #picker .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #list { flex: none; overflow: visible; }
+}
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.presets .chip { font-size: 13px; }
+@media (max-width: 440px) {
+  .presets { gap: 6px; }
+  .presets .chip { flex: 1 1 auto; font-size: 12px; min-height: 40px; padding-inline: 7px; }
+}
+#setupTitle { min-width: 0; overflow-wrap: anywhere; }
+#setup .picker__head { align-items: center; }
+#setup .setup { max-height: none; min-height: 0; overscroll-behavior: contain; }
+#setupWarning { line-height: 1.5; }
+#setup .seats { table-layout: fixed; }
+#setup .seats th:first-child { width: 18%; }
+#setup .seats th:nth-child(2), #setup .seats th:nth-child(3) { width: 21%; }
+#setup .seats select { font-size: 12px; }
+#setup .seats select + select { margin-top: 5px; }
+@media (max-width: 540px) {
+  #setup { width: 96vw; }
+  .seats th, .seats td { padding-inline: 3px; }
+  .seats select { padding-inline: 3px; }
+  .seat-dot { margin-right: 4px; }
+  .bar--top { gap: 5px; padding-inline: 8px; }
+  .bar--top .chip { padding-inline: 10px; white-space: nowrap; font-size: 12px; min-height: 38px; }
+}
+.turn { min-width: 0; max-width: 49vw; }
+.hud-seats { display: flex; align-items: center; gap: 5px; overflow-x: auto; scrollbar-width: thin; }
+.hud-seat { flex-shrink: 0; }
+#aiSpeed { white-space: nowrap; color: #a4d6ff; }
+@media (max-width: 640px) {
+  .hud-seats { gap: 1px; }
+  .turn { max-width: 100%; }
+}
+#strikes { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#strikes button { min-height: 56px; }
+#report .picker__head { align-items: center; }
+#saveIndicator[data-state="error"], #saveIndicator[data-state="limited"] { color: #ffba8d; }
+#settings { min-width: 38px; }
+@media (max-width: 810px) {
+  #title span { display: none; }
+  .bar--top .chip { font-size: 13px; white-space: nowrap; padding-inline: 10px; }
+  .bar--bottom .chip { white-space: nowrap; }
+  #saveIndicator {
+    width: 8px; height: 8px; border-radius: 50%; flex: none; font-size: 0;
+    background-color: #6acf8e; margin-left: -10px; align-self: flex-start;
+  }
+  #saveIndicator[data-state="error"], #saveIndicator[data-state="limited"] { background-color: #ffa76f; }
+}
+@media (max-width: 600px) {
+  .bar--top .chip { font-size: 12px; }
+  .bar--bottom .turn { flex: 1 1 0; }
+}
+@media (max-width: 380px) {
+  .bar--top { gap: 4px; padding-inline: 6px; }
+  .bar--top .chip { padding-inline: 7px; }
+  .hud-seat small { display: none; }
+}

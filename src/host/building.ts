@@ -173,7 +173,7 @@ export class BuildingHost {
     if (!Array.isArray(list)) return [];
     // game/building.cpp filters the script's list by what the owner is allowed
     // to build; an empty player list means no restriction.
-    const allowed = this.owner?.getBuildList() ?? [];
+    const allowed = this.owner?.getBuildRestrictions() ?? [];
     return allowed.length > 0 ? list.filter((id: string) => allowed.includes(id)) : [...list];
   }
 

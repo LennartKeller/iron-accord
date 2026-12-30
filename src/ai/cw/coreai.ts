@@ -140,7 +140,7 @@ export class CoreAI {
         for (const loaded of unit.getLoadedUnits()) this.getIslandIndex(loaded);
       }
     }
-    for (const unitId of this.player.getBuildList()) {
+    for (const unitId of this.player.getBuildRestrictions()) {
       this.createIslandMap(this.map.movementTypeOfId(unitId), unitId);
     }
   }

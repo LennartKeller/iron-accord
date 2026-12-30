@@ -116,8 +116,8 @@ export class GameEnvironment {
     return this.encoder.encode(this.game, player);
   }
 
-  legalActions(): ActionDescriptor[] {
-    return this.done ? [] : enumerateActions(this.game, this.options);
+  legalActions(options?: EnumerateOptions): ActionDescriptor[] {
+    return this.done ? [] : enumerateActions(this.game, options ? { ...this.options, ...options } : this.options);
   }
 
   step(action: ActionDescriptor): StepResult {

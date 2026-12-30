@@ -125,7 +125,9 @@ export class TacticalPanel {
       unit.weapon1ID ? (unit.maxAmmo1 > 0 ? `${unit.ammo1}/${unit.maxAmmo1}` : '∞') : '',
       unit.weapon2ID ? (unit.maxAmmo2 > 0 ? `${unit.ammo2}/${unit.maxAmmo2}` : '∞') : '',
     ].filter(Boolean);
-    this.stat(stats, 'Ammo', ammo.join(' · ') || '—', unit.maxAmmo1 > 0 && unit.ammo1 === 0);
+    if (unit.getUnitID() === 'APC') {
+      this.stat(stats, 'Materials', `${unit.ammo1}/${unit.maxAmmo1}`, unit.ammo1 === 0);
+    } else this.stat(stats, 'Ammo', ammo.join(' · ') || '—', unit.maxAmmo1 > 0 && unit.ammo1 === 0);
     this.element.append(stats);
     const terrain = game.map.getTerrain(tile.x, tile.y);
     const terrainName = nameOf(terrain.getBuilding()?.getBuildingID() ?? terrain.terrainID);
@@ -137,7 +139,7 @@ export class TacticalPanel {
         ? ` · ${unit.loaded.map(cargo => cargo.customName || nameOf(cargo.getUnitID())).join(', ')}` : '';
       details.append(el('span', '', `Cargo ${unit.getLoadedUnitCount()} / ${capacity}${names}`));
     }
-    if (unit.getCapturePoints() > 0) details.append(el('span', '', `Capture ${unit.getCapturePoints()} / 20`));
+    if (unit.getCapturePoints() > 0) details.append(el('span', '', `${unit.canCapture() ? 'Capture' : 'Construction'} ${unit.getCapturePoints()} / 20`));
     this.element.append(details);
   }
 

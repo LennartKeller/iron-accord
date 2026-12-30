@@ -1,6 +1,6 @@
 import { QmlVector } from './qmlvector.ts';
 import { GameEnums, MAX_UNIT_HP } from './enums.ts';
-import { getCircle, type QPoint } from './globals.ts';
+import { getCircle, type PointVector, type QPoint } from './globals.ts';
 import type { Unit } from './unit.ts';
 import type { GameMap } from './gamemap.ts';
 import type { BuildingHost } from './building.ts';
@@ -206,8 +206,10 @@ export class Player {
 
   addFunds(amount: number): void { this.funds += amount; }
 
-  /** Unit ids this player is allowed to build; empty means "everything". */
-  getBuildList(): string[] { return [...this.buildList]; }
+  /** Special factory scripts test membership directly, including on an unrestricted map. */
+  getBuildList(): string[] { return this.buildList.length ? [...this.buildList] : this.map.getAllUnitIDs(); }
+  /** An empty restriction list avoids eagerly building island maps for every unit type. */
+  getBuildRestrictions(): readonly string[] { return this.buildList; }
   setBuildList(list: string[]): void { this.buildList = [...list]; }
 
   /** game/player.cpp: Player::getCosts — price with CO and rule modifiers. */
@@ -342,6 +344,32 @@ export class Player {
       }
     }
     return Math.trunc(damageDone);
+  }
+
+  /**
+   * Player::getRockettarget is the Nest's automatic mortar, resolved by the
+   * weapon script on commitment. Its fire area can extend far beyond the map.
+   * Like the native weapon it uses unrestricted damage in the on-map area and
+   * breaks ties with the battle's random stream.
+   */
+  getRockettarget(
+    radius: number, damage: number, ownUnitValue = 1.2,
+    targetType = RocketTarget_Money, searchArea: PointVector | null = null,
+  ): QPoint {
+    const points: QPoint[] = [];
+    if (searchArea) {
+      for (let i = 0; i < searchArea.size(); i++) {
+        const point = searchArea.at(i);
+        if (this.map.onMap(point.x, point.y)) points.push(point);
+      }
+    } else {
+      for (let x = 0; x < this.map.width; x++) {
+        for (let y = 0; y < this.map.height; y++) points.push({ x, y });
+      }
+    }
+    const { x, y } = this.getSiloRockettarget(radius, damage, ownUnitValue, targetType, points,
+      count => this.map.registry.globals.randInt(0, count - 1));
+    return { x, y };
   }
 
   /**

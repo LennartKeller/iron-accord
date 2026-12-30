@@ -1,5 +1,6 @@
-import { GameMap, Terrain, BuildingHost } from '../host/index.ts';
+import { GameMap, BuildingHost } from '../host/index.ts';
 import type { ScriptRegistry } from '../scripts/types.ts';
+import { buildTerrain, buildUnit } from '../maps/loadmap.ts';
 import type { Scene } from '../maps/scene.ts';
 import { FOG_MODES, type GameConfig } from '../game/config.ts';
 
@@ -10,8 +11,8 @@ import { FOG_MODES, type GameConfig } from '../game/config.ts';
  * terrain, buildings, players and starting units, so this rehydrates those into
  * real host objects that the Commander Wars scripts can run against.
  *
- * Nested base terrain is intentionally not rebuilt — it only ever mattered for
- * sprite resolution, which is baked into the scene.
+ * Share the map loader for terrain underlays, supplies and passengers. Older
+ * scenes kept only the topmost terrain, unit type and health.
  */
 export function gameMapFromScene(
   scene: Scene,
@@ -33,16 +34,19 @@ export function gameMapFromScene(
     created.color = player.color;
     // The map's authored funds are the baseline; config overrides them only when
     // the player actually set something.
-    created.funds = config ? config.startingFunds : (player.funds ?? 0);
+    created.funds = config && !config.mapFunds ? config.startingFunds : (player.funds ?? 0);
+    created.isDefeated = player.defeated ?? false;
     created.fundsModifier = config?.fundsModifier ?? 1;
   });
 
   for (let y = 0; y < scene.height; y++) {
     for (let x = 0; x < scene.width; x++) {
-      const terrainID = scene.terrainIds[scene.terrain[y][x]];
-      const terrain = new Terrain(map, x, y, terrainID);
-      try { registry[terrainID]?.init?.(terrain, map); } catch { /* optional */ }
-      map.setTerrain(x, y, terrain);
+      const index = scene.terrain[y][x];
+      const details = scene.terrainDetails?.[index];
+      const terrainID = scene.terrainIds[index];
+      const tile = details?.terrainID === terrainID ? details
+        : { terrainID, hp: -1, palette: '', baseTerrain: null };
+      map.setTerrain(x, y, buildTerrain(map, tile, x, y));
     }
   }
 
@@ -53,13 +57,17 @@ export function gameMapFromScene(
     host.setTerrain(terrain);
     terrain.building = host;
     host.init();
+    if (building.hp !== undefined) host.hp = building.hp;
+    if (building.fireCount !== undefined) host.fireCount = building.fireCount;
   }
 
   for (const unit of scene.units) {
-    const owner = map.getPlayer(unit.owner);
-    if (!owner) continue;
-    const spawned = map.addUnit(unit.id, owner, unit.x, unit.y);
-    spawned.setHp(unit.hp);
+    if (unit.start) {
+      buildUnit(map, { ...unit.start, unitID: unit.id, playerID: unit.owner, hp: unit.hp }, unit.x, unit.y);
+    } else {
+      const owner = map.getPlayer(unit.owner);
+      if (owner) map.addUnit(unit.id, owner, unit.x, unit.y).setHp(unit.hp);
+    }
   }
 
   return map;

@@ -7,17 +7,8 @@
   <title>Iron Accord</title>
   <link rel="stylesheet" href="./style.css" />
   <link rel="stylesheet" href="./tactical-panel.css" />
-  <!--
-    These two are written as base-prefixed absolute paths on purpose. Given a
-    relative href, Vite treats a manifest or icon link as an asset to
-    fingerprint and moves it into assets/. A manifest's start_url, scope and
-    icon paths resolve against wherever the manifest itself ends up, so that
-    silently repoints the installed app at /<base>/assets/ — which 404s.
-    Browsing the site never notices: nothing navigates to start_url until you
-    launch the app from the home screen.
-  -->
-  <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./history.css" />
+  <!-- The PWA plugin adds stable manifest and Apple touch icon links. -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Iron Accord" />
@@ -29,11 +20,14 @@
   <div id="turnToast" class="turn-toast" hidden role="status" aria-live="polite"></div>
 
   <header class="bar bar--top">
-    <button id="pick" class="chip" type="button">Maps</button>
-    <button id="newgame" class="chip" type="button">New</button>
+    <button id="pick" class="chip" type="button" disabled>Maps</button>
+    <button id="newgame" class="chip" type="button" disabled>New</button>
+    <button id="quick" class="chip chip--primary" type="button" title="Play Crosspaths against the computer" hidden>Quick play</button>
     <span id="title" class="title">loading…</span>
+    <button class="chip" id="libraryOpen" title="Saves and replays" disabled>Saves</button>
     <span id="saveIndicator" class="muted" hidden aria-live="polite"></span>
     <button id="hits" class="chip" hidden></button>
+    <button class="chip" id="aiSpeed" type="button" hidden>AI · Normal</button>
     <button id="settings" aria-label="Settings" class="chip" type="button">⚙</button>
   </header>
 
@@ -44,7 +38,11 @@
     <div class="banner__inner">
       <strong id="banner-title"></strong>
       <span id="banner-text"></span>
-      <button id="banner-close" class="chip" type="button">Dismiss</button>
+      <div class="slot-actions">
+        <button id="statsOpen" class="chip chip--primary">Results</button>
+        <button id="watchBattle" class="chip">Watch replay</button>
+        <button id="banner-close" class="chip" type="button">Dismiss</button>
+      </div>
     </div>
   </div>
 
@@ -55,7 +53,7 @@
     <button id="observer" class="chip" type="button" hidden title="Whose vision the board is drawn under (V)">👁 All</button>
     <button id="undo" class="chip" type="button" hidden title="Take back your last move (U)">Undo</button>
     <button id="nextunit" class="chip" type="button" hidden title="Next unmoved unit (N)">Next</button>
-    <button id="endturn" class="chip chip--primary" type="button" hidden>End turn</button>
+    <button id="endturn" class="chip chip--primary" type="button" hidden disabled>End turn</button>
     <button id="fit" class="chip" type="button">Fit</button>
   </footer>
 
@@ -71,6 +69,112 @@
     <div id="strikes"></div>
   </dialog>
 
+  <dialog id="library" aria-labelledby="libraryTitle">
+    <div class="picker__head">
+      <strong id="libraryTitle">Saved games &amp; replays</strong><span class="spacer"></span>
+      <button class="chip" id="libraryClose">Close</button>
+    </div>
+    <div class="library-content">
+      <div class="library-current">
+        <h3 id="currentName"></h3>
+        <form id="saveAs">
+          <input id="saveName" aria-label="Save name" maxlength="64" autocomplete="off" />
+          <button id="saveCopy" class="chip chip--primary">Save copy</button>
+        </form>
+        <div class="slot-actions">
+          <button class="chip" id="results">Results</button>
+          <button class="chip" id="replayOpen">Watch replay</button>
+          <button class="chip" id="exportReplay">Export replay</button>
+          <button class="chip" id="exportSave">Export save</button>
+        </div>
+      </div>
+      <div class="library-tools">
+        <strong>On this device</strong><span class="spacer"></span>
+        <button class="chip" id="importGame">Import save or replay</button>
+        <input hidden type="file" id="importFile" accept=".json,application/json" />
+      </div>
+      <p class="settings__note">Exports include the full map, including hidden units. Import a save to add a copy here, or a replay to watch it.</p>
+      <p id="libraryNotice" role="status"></p>
+      <ul id="saveList"></ul>
+      <p id="emptySaves">Save a copy to keep a match when you start another.</p>
+    </div>
+  </dialog>
+  <dialog id="slotChoice" aria-labelledby="slotQuestion">
+    <form method="dialog">
+      <strong id="slotQuestion"></strong>
+      <input id="slotRename" aria-label="New name" maxlength="64" hidden />
+      <div class="slot-actions">
+        <button class="chip" formnovalidate value="cancel">Cancel</button>
+        <button class="chip chip--primary" value="ok" id="slotAccept">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="summary" aria-labelledby="summaryTitle">
+    <div class="picker__head">
+      <strong id="summaryTitle">Battle results</strong><span class="spacer"></span>
+      <button class="chip" id="summaryClose">Close</button>
+    </div>
+    <div class="summary-content">
+      <p class="battle-info" id="battleInfo"></p>
+      <div class="results-table">
+        <table>
+          <thead><tr>
+            <th>Player</th><th>Built</th><th>Lost</th><th>Spent (G)</th><th>Taken</th><th>Held</th>
+          </tr></thead>
+          <tbody id="resultsBody"></tbody>
+        </table>
+      </div>
+      <p class="settings__note">Held shows properties at the start and finish. Taken counts captures. Spending covers orders you paid for.</p>
+      <div id="keyOrders">
+        <h3>Turning points</h3>
+        <p>Jump to a capture or costly exchange.</p>
+        <div id="highlights"></div>
+      </div>
+      <div class="slot-actions" id="summaryActions">
+        <button class="chip chip--primary" id="summaryWatch">Watch from start</button>
+        <button class="chip" id="summaryExport">Export replay</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="replay" aria-labelledby="replayTitle">
+    <div class="picker__head">
+      <strong id="replayTitle">Replay</strong>
+      <span class="spacer"></span>
+      <button class="chip" id="replayResults" hidden>Results</button>
+      <button class="chip" id="replayFit">Fit</button>
+      <button class="chip" id="replayClose">Close</button>
+    </div>
+    <div class="replay-board">
+      <canvas id="replayCanvas" aria-label="Replay map"></canvas>
+      <p id="replayMessage" role="status">Loading replay…</p>
+    </div>
+    <div class="replay-controls">
+      <div id="replayCaption"><strong id="replayDay"></strong> <span id="replayOrder"></span></div>
+      <div class="scrub">
+        <input id="replaySeek" type="range" min="0" max="0" value="0" aria-label="Order number"/>
+        <output id="replayCount" for="replaySeek"></output>
+      </div>
+      <div class="transport">
+        <button class="chip" id="prevTurn" aria-label="Previous turn" title="Previous turn (Shift + ←)">« Turn</button>
+        <button class="chip" id="prevOrder" aria-label="Previous order" title="Previous order (←)">←</button>
+        <button class="chip chip--primary" id="replayPlay" title="Play or pause (space)">Play</button>
+        <button class="chip" id="nextOrder" aria-label="Next order" title="Next order (→)">→</button>
+        <button class="chip" id="nextTurn" aria-label="Next turn" title="Next turn (Shift + →)">Turn »</button>
+      </div>
+      <div class="replay-tools">
+        <select id="replayView" aria-label="Replay viewpoint"></select>
+        <select id="replaySpeed" aria-label="Replay speed">
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+          <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+        </select>
+        <span class="spacer"></span>
+        <button class="chip" id="replayDownload" title="Exports include all hidden units">Export replay</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="settingsDialog">
     <div class="picker__head"><strong>Settings</strong><span class="spacer"></span>
       <button id="settingsClose" class="chip" type="button">Close</button></div>
@@ -78,7 +182,11 @@
       <label><input id="optGrid" type="checkbox" /> Show grid</label>
       <label><input id="optDim" type="checkbox" checked /> Dim spent units</label>
       <label><input id="optSound" type="checkbox" checked /> Sound</label>
+      <label>Computer turn speed
+        <select id="optSpeed"><option>Normal</option><option>Fast</option><option>Instant</option></select>
+      </label>
       <p id="saveStatus" class="settings__note">Completed actions and turns are saved on this device. Reload to resume.</p>
+      <p id="offlineStatus" class="settings__note" role="status" hidden></p>
       <p class="settings__note">Fog and opponents are chosen when a game starts.</p>
     </div>
   </dialog>
@@ -92,8 +200,6 @@
       <label>Players
         <select id="filterPlayers">
           <option value="">any</option>
-          <option value="2">2</option><option value="3">3</option><option value="4">4</option>
-          <option value="6">6</option><option value="8">8</option>
         </select>
       </label>
       <label>Size
@@ -107,7 +213,22 @@
       <label>Category
         <select id="filterCategory"><option value="">any</option></select>
       </label>
-      <span id="filterCount" class="muted"></span>
+      <label>Length (est.)
+        <select id="filterLength">
+          <option value="">any</option><option value="short">short</option>
+          <option value="standard">standard</option><option value="long">long</option>
+        </select>
+      </label>
+    </div>
+    <div class="filter-tags">
+      <button class="chip" id="recommended" aria-pressed="false">Recommended</button>
+      <button class="chip" id="favourites" aria-pressed="false">★ Favourites</button>
+      <button class="chip" id="naval" aria-pressed="false">Naval</button>
+      <button class="chip" id="deployed" aria-pressed="false">Pre-deployed</button>
+    </div>
+    <div class="result-count">
+      <button id="clearFilters" type="button">Reset filters</button>
+      <span id="filterCount" class="muted" role="status"></span>
     </div>
     <ul id="list" class="picker__list"></ul>
   </dialog>
@@ -120,7 +241,18 @@
       <button id="setupStart" class="chip chip--primary" type="button">Start</button>
     </div>
     <div class="setup">
-      <p class="settings__note">Starting a new match replaces the saved match on this device.</p>
+      <p class="settings__note" id="setupWarning"></p>
+      <div class="presets">
+        <button class="chip" id="vsComputer">Play computer</button>
+        <button class="chip" id="allHuman">Pass &amp; play</button>
+        <button class="chip" id="quickPreset" title="Set up a quick duel on Crosspaths">Quick play</button>
+      </div>
+      <div id="teamModes" class="presets" hidden>
+        <button class="chip" id="mapTeams">Map teams</button>
+        <button class="chip" id="freeForAll">Free for all</button>
+      </div>
+      <label id="mapFundsLabel" hidden><input type="checkbox" id="cfgMapFunds" /> Use map balances
+        <span id="mapFundsNote" class="hint"></span></label>
       <label id="passOption"><input type="checkbox" id="cfgPass" checked />
         Pass &amp; play · Hide the board between turns</label>
       <div class="setup__row">

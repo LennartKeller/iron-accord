@@ -1,12 +1,27 @@
+import { recordOrder, startHistory, type BattleHistory } from '../src/game/history.ts';
+import type { ActionDescriptor } from '../src/ai/actions.ts';
+import { buildingArea, buildingOrders, deploymentTile, orderName, type BuildingOrder, type Point } from '../src/ui/building-orders.ts';
+import { incomingFire } from '../src/ui/incoming-fire.ts';
+import { readyBases, focusTurn, centreOn } from '../src/ui/turn-focus.ts';
+import { apparentCanProduceAt } from '../src/ai/cw/visibility.ts';
+import { playback } from './playback.ts';
+import { library } from './library.ts';
+import { replayViewer } from './replay.ts';
+import { showResults } from './results.ts';
+import { quickConfig, rememberSetup, showSetup } from './setup.ts';
+import { DEFAULT_MAP_ID, QUICK_MAP_ID, STARTER_MAPS, type MapEntry as IndexEntry } from '../src/maps/catalogue.ts';
+import { mapBrowser } from './maps.ts';
+import { displayName as scriptName } from '../src/ui/display-name.ts';
 import { TacticalPanel } from '../src/ui/tactical-panel.ts';
-import { createSave, readSave, writeSave, restoreSave, type SavedGame, type Strike } from '../src/game/save.ts';
-import { captureFeedback } from '../src/ui/action-feedback.ts';
+import { captureSave, readSave, writeSave, requireSaveScripts, restoreSave, SAVE_KEY, type SavedGame, type Strike } from '../src/game/save.ts';
+import { animateFeedback, captureFeedback } from '../src/ui/action-feedback.ts';
 import { SpriteStore } from '../src/render/sprites.ts';
 import { SceneRenderer } from '../src/render/renderer.ts';
 import { PointerControls } from '../src/input/pointer.ts';
 import { unitVisibleToViewer } from '../src/render/visibility.ts';
+import { boardView } from '../src/render/board.ts';
 import { terrainAt, type Scene } from '../src/maps/scene.ts';
-import { drawOverview, overviewCell } from '../src/ui/minimap.ts';
+import { drawOverview, drawOverviewMarks, overviewCell } from '../src/ui/minimap.ts';
 import { SoundPlayer } from '../src/ui/sound.ts';
 import { soundBus } from '../src/host/sound.ts';
 import { snapshot, restore, type GameState } from '../src/game/snapshot.ts';
@@ -14,24 +29,19 @@ import { actionableTiles } from '../src/game/pathfinding.ts';
 import { assetFileName } from '../src/cw/assetname.ts';
 import { bootstrapBrowser } from '../src/game/bootstrap.browser.ts';
 import { gameMapFromScene } from '../src/game/fromscene.ts';
-import { resolveBuildingSprites, resolveUnitSprites } from '../src/maps/loadmap.ts';
 import { Game, fogViewerIndex, nextObserverSeat, type ActionStep } from '../src/game/game.ts';
-import { describeVictoryRules, type VictoryRuleInfo } from '../src/game/victory.ts';
+
 import { threatenedTiles } from '../src/game/threat.ts';
 import {
-  GameEnvironment, HeuristicAgent, NormalAi, PlannerAgent, applyAction, enumerateActions,
+  GameEnvironment, HeuristicAgent, NormalAi, PlannerAgent, applyAction,
   type Agent,
 } from '../src/ai/index.ts';
 import { ValueNetAgent } from '../src/ai/valuenet.web.ts';
 import { CoordinatedAi } from '../src/ai/coordinated.ts';
-import { defaultConfig, sanitizeConfig, LIMITS, type GameConfig, type SeatController } from '../src/game/config.ts';
-import { GameEnums, Unit, type AnimationRunner, type Mulberry32, type Player } from '../src/host/index.ts';
+import { selectOrder } from '../src/ai/agent.ts';
+import { sceneConfig, type GameConfig } from '../src/game/config.ts';
+import { GameEnums, type Unit, type AnimationRunner, type Mulberry32, type Player } from '../src/host/index.ts';
 import type { ScriptRegistry } from '../src/scripts/types.ts';
-
-interface IndexEntry {
-  id: string; name: string; author: string;
-  width: number; height: number; playerCount: number; category: string;
-}
 
 const $ = <T extends HTMLElement>(selector: string): T =>
   document.querySelector<T>(selector)!;
@@ -62,6 +72,7 @@ const sprites = new SpriteStore(
   name => asset(`colortables/${assetFileName(name)}.png`),
 );
 const renderer = new SceneRenderer(canvas, sprites);
+const speed = playback(renderer, requestRender);
 const tacticalPanel = new TacticalPanel($('#tactical-panel'), sprites);
 tacticalPanel.colorTableForPlayer = index => scene?.players[index]?.colorTable;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -81,13 +92,14 @@ let rng: Mulberry32 | null = null;
 let game: Game | null = null;
 let scene: Scene | null = null;
 let env: GameEnvironment | null = null;
+let battleLog: BattleHistory | null = null;
+let unitPlan: Extract<ActionDescriptor, { kind: 'unit' }> | null = null;
 /** Independent opponent choices; experimental coordination leaves NormalAi unchanged. */
 const AGENTS: Record<string, () => Agent> = {
   heuristic: () => new HeuristicAgent(),
-  // Seeded per battle rather than fixed, so repeat games are not identical.
   commanderwars: () => new NormalAi({
     name: 'commanderwars',
-    // Seeded per battle rather than fixed, so repeat games are not identical.
+    // Break ties with a fresh seed for each battle.
     seed: (Math.random() * 0x7fffffff) >>> 0 || 1,
   }),
   coordinated: () => new CoordinatedAi({ seed: (Math.random() * 0x7fffffff) >>> 0 || 1 }),
@@ -113,15 +125,23 @@ function agentFor(seat: number): Agent {
   const wanted = config?.seats[seat]?.agent ?? 'heuristic';
   let existing = agents.get(seat);
   if (!existing || existing.key !== wanted) {
-    existing = { key: wanted, agent: (AGENTS[wanted] ?? AGENTS.heuristic)() };
+    existing = { key: wanted, agent: (Object.hasOwn(AGENTS, wanted) ? AGENTS[wanted] : AGENTS.heuristic)() };
     agents.set(seat, existing);
   }
   return existing.agent;
 }
 /** Set while the AI is playing, so taps do not fight it for control. */
 let aiRunning = false;
-let sceneLoading = false;
+let starting = true;
+let sceneLoading = true;
 let sceneLoadVersion = 0;
+
+// Do not open a stale library snapshot or start a second board while the
+// current scene is still loading. Settings stays available throughout.
+function setSceneLoading(value: boolean) {
+  sceneLoading = value;
+  for (const id of ['#pick', '#newgame', '#libraryOpen']) $<HTMLButtonElement>(id).disabled = value;
+}
 
 const options = { dimSpent: true };
 /** Config for the game currently being set up, then for the running game. */
@@ -135,28 +155,57 @@ function saveStatus(message: string, failed = false): void {
   $('#saveStatus').textContent = message;
   const indicator = $('#saveIndicator');
   indicator.textContent = failed ? 'Unsaved' : 'Saved';
+  indicator.dataset.state = failed ? 'error' : 'ok';
   indicator.title = message;
+  $('#libraryOpen').title = 'Saves and replays · ' + message;
   indicator.hidden = false;
 }
 
-/** Called only at committed boundaries, never while AI search or a picker is active. */
+/** Only called at committed order boundaries. The timeline and reports
+ * are shared until the autosave is written or the archive is detached. */
+function position(): SavedGame | null {
+  if (!game || !scene || !config || !rng || sceneLoading) return null;
+  const saved = captureSave(game, scene, config, rng, currentMapId);
+  saved.reports = reports;
+  if (battleLog) saved.history = battleLog;
+  if (sharedGame()) saved.passing = pass.open;
+  saved.agentStates = Object.fromEntries([...agents].flatMap(([seat, entry]) =>
+    entry.agent instanceof NormalAi || entry.agent instanceof CoordinatedAi
+      ? [[seat, { key: entry.key, state: entry.agent.saveState() }]] : []));
+  return saved;
+}
+
+function currentSave(): SavedGame | null {
+  return structuredClone(position());
+}
+
 function autosave(): void {
-  if (!autosaveAllowed || !game || !scene || !config || !rng || sceneLoading) return;
+  if (!autosaveAllowed) return;
   try {
-    const saved = createSave(game, scene, config, rng, currentMapId);
-    if (sharedGame()) {
-      saved.reports = reports;
-      saved.passing = pass.open;
+    const saved = position();
+    if (!saved) return;
+    if (!writeSave(localStorage, saved)) {
+      // An exceptionally long match can exceed localStorage. Keep it playable
+      // on reload, and offer the full timeline in IndexedDB or a download.
+      delete saved.history;
+      if (!writeSave(localStorage, saved)) throw new Error('Storage write failed');
+      saveStatus('Position saved. Low storage for replay. Use Saves to keep or export the full match.');
+      $('#saveIndicator').textContent = 'Position only';
+      $('#saveIndicator').dataset.state = 'limited';
+      return;
     }
-    saved.agentStates = Object.fromEntries([...agents].flatMap(([seat, entry]) =>
-      entry.agent instanceof NormalAi || entry.agent instanceof CoordinatedAi
-        ? [[seat, { key: entry.key, state: entry.agent.saveState() }]] : []));
-    if (!writeSave(localStorage, saved)) throw new Error('Storage write failed');
     saveStatus(`Saved on this device at ${new Date(saved.savedAt).toLocaleTimeString()}. Reload to resume.`);
   } catch {
-    saveStatus('Autosave unavailable. Keep this tab open to continue this match.', true);
+    saveStatus('Autosave unavailable. Use Saves to keep a copy or export this match.', true);
   }
 }
+
+window.addEventListener('storage', event => {
+  if (event.key !== SAVE_KEY || event.newValue === null) return;
+  autosaveAllowed = false;
+  $('#quick').hidden = true;
+  saveStatus('Another tab changed the autosave. Use Saves to keep this match separately.', true);
+});
 
 /**
  * What the next tap means.
@@ -166,7 +215,7 @@ function autosave(): void {
  *   choosing      the unit has a destination and the action menu is open
  *   targeting     an attack is being aimed
  */
-type Mode = 'idle' | 'moving' | 'choosing' | 'targeting' | 'unloading' | 'picking';
+type Mode = 'idle' | 'moving' | 'choosing' | 'targeting' | 'picking';
 let mode: Mode = 'idle';
 let actor: Unit | null = null;
 let destination: { x: number; y: number } | null = null;
@@ -222,6 +271,8 @@ function scriptedSound(file: string): void {
 interface Checkpoint {
   state: GameState;
   rng: number;
+  hits: number;
+  recorded: number;
   /** Enemy units the player to move could see, by identity. */
   seen: Set<number>;
 }
@@ -240,7 +291,7 @@ function takeCheckpoint(): Checkpoint | null {
   for (const unit of game.map.units) {
     if (mover.isEnemyUnit(unit) && unitVisibleToViewer(unit, mover)) seen.add(unit.uid);
   }
-  return { state: snapshot(game), rng: rng.getState(), seen };
+  return { state: snapshot(game), rng: rng.getState(), seen, recorded: battleLog?.events.length ?? 0, hits: reports.reduce((n, r) => n + r.length, 0) };
 }
 
 /**
@@ -248,12 +299,17 @@ function takeCheckpoint(): Checkpoint | null {
  *
  * Undo is for a slip of the finger, not for peeking. So an action stays
  * undoable only while it taught the player nothing: no dice were rolled (the
- * random stream did not move, which rules out every attack), no enemy came
+ * random stream did not move), no shot was fired, no enemy came
  * into view, no ambush was sprung, and under shroud no new ground was
  * uncovered. Moving, waiting, loading, capturing and building all qualify.
  */
 function reversible(before: Checkpoint, after: Checkpoint): boolean {
-  if (after.state.over || before.rng !== after.rng) return false;
+  if (after.state.over || before.rng !== after.rng || after.hits !== before.hits) return false;
+  // Some weapons deal fixed damage. Base undo on the order itself so even
+  // a blind shot gives no clue about whether a concealed unit was hit.
+  const action = battleLog?.events[before.recorded]?.action;
+  if (action?.kind === 'building' && !deploymentTile(action) && action.actionId !== 'ACTION_CRYSTALL_HEAL') return false;
+  if (action?.kind === 'unit' && ['ACTION_FIRE', 'ACTION_MISSILE', 'ACTION_EXPLODE'].includes(action.actionId)) return false;
   for (const uid of after.seen) if (!before.seen.has(uid)) return false;
   const mover = before.state.currentPlayerIndex;
   if ((after.state.players[mover]?.visionFields.length ?? 0) > (before.state.players[mover]?.visionFields.length ?? 0)) {
@@ -298,10 +354,10 @@ function undo(): void {
   renderer.clearAnimations();
   restore(game, previous.state);
   rng.setState(previous.rng);
+  if (battleLog) battleLog.events.length = previous.recorded;
   checkpoint = previous;
   resetInteraction();
-  syncBuildings();
-  syncUnits();
+  syncBoard();
   syncTurn();
   autosave();
   statusEl.textContent = 'Move undone';
@@ -322,6 +378,8 @@ let minimapBase: { scene: Scene; cell: number; image: HTMLCanvasElement } | null
  * of the map on screen; tapping or dragging on it moves the camera there.
  */
 function drawMinimap(): void {
+  if (sceneLoading) { minimapEl.hidden = true; return; }
+  const scene = renderer.scene;
   const camera = renderer.camera;
   const band = canvas.clientHeight - camera.insets.top - camera.insets.bottom;
   const fits = !scene || (renderer.worldWidth * camera.scale <= canvas.clientWidth + 1
@@ -343,7 +401,7 @@ function drawMinimap(): void {
   const { cell, image } = minimapBase;
   const ctx = minimapEl.getContext('2d')!;
   ctx.drawImage(image, 0, 0);
-  // The renderer's live lists are already filtered to what the viewer may see.
+  // The renderer already filters units. Mask unexplored terrain and buildings last.
   const buildings = game ? [] as Array<{ x: number; y: number; owner: number }> : scene.buildings;
   if (game) {
     for (let y = 0; y < game.map.height; y++) {
@@ -353,13 +411,7 @@ function drawMinimap(): void {
       }
     }
   }
-  const scratch = document.createElement('canvas');
-  scratch.width = image.width; scratch.height = image.height;
-  const marks = scratch.getContext('2d')!;
-  drawOverview(marks, { ...scene, terrain: [], height: 0 }, cell, {
-    buildings, units: (renderer.liveUnits ?? scene.units).map(unit => ({ x: unit.x, y: unit.y, owner: unit.owner })),
-  });
-  ctx.drawImage(scratch, 0, 0);
+  drawOverviewMarks(ctx, scene, cell, { buildings, units: renderer.liveUnits ?? scene.units }, renderer.fog);
 
   // The part of the board between the bars.
   const topLeft = camera.screenToWorld(0, camera.insets.top);
@@ -441,8 +493,7 @@ function cycleObserver(): void {
     game.map.players.length,
     seat => game!.map.players[seat]?.isDefeated ?? true,
   );
-  syncUnits();
-  syncBuildings();
+  syncBoard();
   syncObserver();
   requestRender();
 }
@@ -466,87 +517,15 @@ function syncObserver(): void {
     ? '' : playerColor(observerSeat);
 }
 
-/**
- * Re-resolves building sprites from the live game, so a captured building shows
- * its new owner's colours immediately.
- */
-function syncBuildings(): void {
-  if (!game || !registry || !scene) { renderer.liveBuildings = null; return; }
-  resolveBuildingSprites(game.map, registry);
+const updateBoard = boardView(renderer, sprites);
 
-  const viewer = fogViewer();
-  const buildings: NonNullable<typeof renderer.liveBuildings> = [];
-  for (let y = 0; y < game.map.height; y++) {
-    for (let x = 0; x < game.map.width; x++) {
-      const building = game.map.getTerrain(x, y).getBuilding();
-      if (!building) continue;
-      // A shrouded tile shows nothing at all; fogged tiles still show terrain.
-      // A null viewer is the omniscient observer, which is shrouded nowhere.
-      if (fogEnabled() && viewer
-          && viewer.getFieldVisibleType(x, y) === GameEnums.VisionType_Shrouded) continue;
-
-      const ownerId = building.getOwnerID();
-      const table = ownerId >= 0 ? scene.players[ownerId]?.colorTable : undefined;
-      buildings.push({
-        x, y,
-        sprites: building.sprites.map(sprite => ({
-          id: sprite.id,
-          table: sprite.id.endsWith('+mask') ? table : (sprite.palette || undefined),
-        })),
-      });
-    }
+function syncBoard(): void {
+  if (!game || !scene || !rng) {
+    renderer.liveBuildings = null;
+    renderer.liveUnits = null;
+    return;
   }
-  renderer.liveBuildings = buildings;
-}
-
-function syncUnits(): void {
-  if (!game || !registry || !scene) { renderer.liveUnits = null; return; }
-  // Sprites come from the unit scripts, not the scene: a freshly built unit type
-  // is not in the scene's palette and would otherwise render as nothing.
-  resolveUnitSprites(game.map, registry);
-
-  const viewer = fogViewer();
-  renderer.liveUnits = game.map.units
-    // Visibility includes status stealth even when map fog is switched off.
-    .filter(unit => unitVisibleToViewer(unit, viewer))
-    .map(unit => {
-      const table = scene!.players[unit.getOwner().getPlayerID()]?.colorTable;
-      return {
-        uid: unit.uid, x: unit.x, y: unit.y, id: unit.getUnitID(),
-        owner: unit.getOwner().getPlayerID(),
-        hasMoved: options.dimSpent && unit.hasMoved,
-        sprites: unit.sprites.map(sprite => ({
-          id: sprite.id,
-          table: sprite.id.endsWith('+mask') ? table : undefined,
-        })),
-        badges: badgesFor(unit),
-      };
-    });
-  renderer.fog = fogEnabled() && viewer ? game.map.vision.gridFor(viewer) : null;
-  // Omniscient observers see the whole board, so nothing indicates what the
-  // agent that is currently moving can actually see. Shading its blind tiles
-  // turns "why did it do that?" into a question the screen can answer.
-  renderer.visionOverlay = fogEnabled() && !viewer && isSpectating()
-    ? game.map.vision.gridFor(game.currentPlayer)
-    : null;
-}
-
-/**
- * Status icons for a unit, matching what the desktop client shows: the HP digit
- * when damaged, and markers for the conditions that change what a unit can do.
- */
-function badgesFor(unit: Unit): { hp?: number; icons: string[] } {
-  const icons: string[] = [];
-  const hp = Math.ceil(unit.getHp());
-
-  // Thirds are the thresholds the player actually cares about — below a third
-  // of capacity a unit is one or two turns from being useless.
-  if (unit.maxFuel > 0 && unit.fuel <= unit.maxFuel / 3) icons.push('fuel');
-  if (unit.maxAmmo1 > 0 && unit.ammo1 <= unit.maxAmmo1 / 3) icons.push('ammo');
-  if (unit.getCapturePoints() > 0) icons.push('capture');
-  if (unit.getLoadedUnitCount() > 0) icons.push('transport');
-
-  return { hp: hp < 10 ? hp : undefined, icons };
+  updateBoard(game, scene, rng, fogViewer(), options.dimSpent, isSpectating());
 }
 
 /** The colour a seat is drawn in on the board, which is the map's, not a fixed palette. */
@@ -579,10 +558,18 @@ function renderHud(): void {
       income.title = 'Income per day';
       seat.append(income);
     }
-    seat.title = `P${index + 1}: ${player.units.length} units`;
+    const seen = player.units.filter(unit => unitVisibleToViewer(unit, fogViewer())).length;
+    seat.title = `P${index + 1}: ${seen} visible units`;
     return seat;
   });
-  turnEl.replaceChildren(day, ...seats);
+  const strip = document.createElement('span');
+  strip.className = 'hud-seats';
+  strip.append(...seats);
+  turnEl.replaceChildren(day, strip);
+  const active = seats[game.currentPlayerIndex];
+  if (active && strip.scrollWidth > strip.clientWidth) {
+    strip.scrollLeft = active.offsetLeft - strip.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
+  }
 }
 
 const pass = $<HTMLDialogElement>('#pass');
@@ -590,7 +577,7 @@ const report = $<HTMLDialogElement>('#report');
 let reports: Strike[][] = [[], []];
 
 function sharedGame() {
-  return config?.seats.length === 2 && config.seats.every(s => s.controller === 'human');
+  return config && config.seats.length >= 2 && config.seats.every(s => s.controller === 'human');
 }
 
 function coverBoard() {
@@ -613,7 +600,7 @@ $('#hits').onclick = () => report.showModal();
 $('#reviewDone').onclick = () => report.close();
 
 function syncReport() {
-  const hits = game && sharedGame() ? reports[game.currentPlayerIndex] : [];
+  const hits = game && !currentSeatIsAI() ? reports[game.currentPlayerIndex] : [];
   $('#hits').hidden = !hits.length;
   $('#hits').textContent = hits.length + (hits.length === 1 ? ' hit' : ' hits');
   renderer.impacts = [];
@@ -680,6 +667,7 @@ turnToast.addEventListener('animationend', () => { turnToast.hidden = true; });
 function syncTurn(): void {
   if (!game) {
     turnEl.textContent = '';
+    endTurnButton.disabled = true;
     endTurnButton.hidden = true;
     nextUnitButton.hidden = true;
     observerButton.hidden = true;
@@ -688,7 +676,8 @@ function syncTurn(): void {
   renderHud();
   announceTurn();
   const turnKey = `${sceneLoadVersion}:${game.day}:${game.currentPlayerIndex}`;
-  if (turnKey !== undoTurn) {
+  const changed = turnKey !== undoTurn;
+  if (changed) {
     const started = undoTurn !== '' && undoTurn.startsWith(`${sceneLoadVersion}:`);
     undoTurn = turnKey;
     syncReport();
@@ -697,12 +686,19 @@ function syncTurn(): void {
   }
   syncUndo();
   endTurnButton.hidden = false;
-  const pending = game.pendingUnits().length;
+  const pending = game.pendingUnits();
+  const human = !currentSeatIsAI() && !game.over;
+  const bases = !pending.length && human ? readyBases(game) : [];
   endTurnButton.textContent = 'End turn';
   nextUnitButton.hidden = false;
-  nextUnitButton.disabled = pending === 0 || aiRunning || renderer.isAnimating;
-  endTurnButton.disabled = aiRunning || sceneLoading || renderer.isAnimating;
-  nextUnitButton.textContent = pending > 0 ? `Next (${pending})` : 'Next';
+  nextUnitButton.disabled = !human || (!pending.length && !bases.length) || aiRunning || sceneLoading || renderer.isAnimating;
+  endTurnButton.disabled = !human || aiRunning || sceneLoading || renderer.isAnimating;
+  nextUnitButton.textContent = pending.length ? `Next (${pending.length})` : bases.length ? `Base (${bases.length})` : 'Next';
+  nextUnitButton.title = bases.length ? 'Next affordable production site (N)' : 'Next unmoved unit (N)';
+  if (changed && human) {
+    lastCycledAt = null;
+    focusTurn(renderer.camera, game, pending.length ? pending : bases);
+  }
   syncObserver();
 }
 
@@ -725,30 +721,30 @@ function pendingInReadingOrder(): Unit[] {
  */
 function cycleToNextUnit(): void {
   if (renderer.isAnimating) return;
-  if (!game || aiRunning) return;
+  if (!game || aiRunning || currentSeatIsAI() || game.over) return;
   const pending = pendingInReadingOrder();
-  if (pending.length === 0) return;
+  const choices = pending.length ? pending : readyBases(game);
+  if (!choices.length) return;
 
   // Resume from where the sweep last stopped, tracked as a board position
   // rather than a unit: the unit we stopped on has usually taken its orders by
   // the next press, and looking it up by id would send us back to the top.
   const from = game.selected ?? lastCycledAt;
-  const next = (from && pending.find(u => u.y > from.y || (u.y === from.y && u.x > from.x)))
-    ?? pending[0];
+  const next = (from && choices.find(u => u.y > from.y || (u.y === from.y && u.x > from.x)))
+    ?? choices[0];
   lastCycledAt = { x: next.x, y: next.y };
 
   resetInteraction();
   renderer.selected = { x: next.x, y: next.y };
-  if (game.select(next.x, next.y)) {
+  centreOn(renderer.camera, next, game.map.width, game.map.height);
+  describe(next);
+  if (!pending.length) {
+    openBuildMenu(renderer.camera.worldToScreen(next.x * 16 + 8, next.y * 16 + 8), next);
+  } else if (game.select(next.x, next.y)) {
     mode = 'moving';
     actor = game.selected;
     showRange();
   }
-
-  // Centre on it: on a large map the next unit is usually off screen.
-  renderer.camera.x = next.x * 16 + 8;
-  renderer.camera.y = next.y * 16 + 8;
-  describe({ x: next.x, y: next.y });
   requestRender();
 }
 
@@ -758,7 +754,7 @@ const RANGE_EDGE = '#f0f6fc';
 function showRange(): void {
   if (!game?.range) { renderer.highlights = []; return; }
   renderer.highlights = actionableTiles(game.range).map(tile => ({
-    x: tile.x, y: tile.y, color: '#ffffff', edge: RANGE_EDGE,
+    x: tile.x, y: tile.y, color: '#ffffff', edge: RANGE_EDGE, selectable: true,
     // A tile the unit can act on but not stop at (an ally stands there) is fainter.
     alpha: tile.canStop ? 0.24 : 0.1,
   }));
@@ -773,24 +769,22 @@ function showTargets(targets: Array<{ x: number; y: number; kind?: string }>): v
   });
 }
 
-/**
- * What Commander Wars itself calls a unit, building or terrain. The scripts
- * carry proper names ("APC", "Anti-Tank Cannon"); title-casing the id gives
- * "Apc" and "Antitankcannon".
- */
-function displayName(id: string): string {
-  let name: unknown;
-  try { name = registry?.[id]?.getName?.(); } catch { /* fall through */ }
-  if (typeof name === 'string' && name.trim() !== '') return name;
-  return id.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
-}
+const displayName = (id: string) => scriptName(id, registry);
 
 /** Thousands separators, so 16000 does not have to be counted. */
 const funds = (value: number) => `${Math.round(value).toLocaleString('en-US')} G`;
 
+function idlePrompt(): string {
+  if (!game || currentSeatIsAI() || game.over) return '—';
+  if (!game.pendingUnits().length && readyBases(game).length) {
+    return game.currentPlayer.units.length ? 'Choose a base to deploy reinforcements' : 'Tap Base to deploy your first unit';
+  }
+  return 'Select a unit';
+}
+
 function describe(tile: { x: number; y: number } | null): void {
   tacticalPanel.hide();
-  if (!scene || !tile) { statusEl.textContent = '—'; return; }
+  if (!scene || !tile) { statusEl.textContent = idlePrompt(); return; }
   const viewer = fogViewer();
   if (fogEnabled() && viewer?.getFieldVisibleType(tile.x, tile.y) === GameEnums.VisionType_Shrouded) {
     statusEl.textContent = 'Unexplored';
@@ -806,9 +800,8 @@ function describe(tile: { x: number; y: number } | null): void {
     if (unit.getLoadedUnitCount() > 0) {
       parts.push(`carrying ${unit.getLoadedUnitCount()}/${unit.getLoadingPlace()}`);
     }
-    // A capture takes two ticks at full health, and without this the first one
-    // looks like nothing happened at all.
-    if (unit.getCapturePoints() > 0) parts.push(`capturing ${unit.getCapturePoints()}/20`);
+    // Construction and capture share the same progress counter.
+    if (unit.getCapturePoints() > 0) parts.push(`${unit.canCapture() ? 'capturing' : 'building'} ${unit.getCapturePoints()}/20`);
     if (unit.hasMoved) parts.push('done');
     if (unit === inspected) {
       parts.push(unit.canMoveAndFire() ? 'reach shown' : 'firing range shown');
@@ -819,7 +812,7 @@ function describe(tile: { x: number; y: number } | null): void {
     const owner = building.getOwner();
     parts.push(`${displayName(building.getBuildingID())} — ${owner ? `P${owner.getPlayerID() + 1}` : 'neutral'}`);
   } else {
-    parts.push(displayName(terrainAt(scene, tile.x, tile.y)));
+    parts.push(displayName(game?.map.getTerrain(tile.x, tile.y).terrainID ?? terrainAt(scene, tile.x, tile.y)));
   }
   statusEl.textContent = parts.join(' · ');
   statusEl.title = `Tile ${tile.x}, ${tile.y}`;
@@ -836,13 +829,8 @@ function spritesForUnitType(unitID: string, player: Player): Unit['sprites'] {
   const key = `${unitID}:${player.getPlayerID()}:${player.getArmy()}`;
   let layers = rosterSprites.get(key);
   if (!layers) {
-    // A throwaway unit that never joins the board; the identity counter it
-    // would otherwise consume is rules state, so it is put back.
-    const counter = game.map.getUnitUidCounter();
-    const probe = new Unit(game.map, unitID, player, -1, -1);
+    const probe = game.map.previewUnit(unitID, player, -1, -1);
     try { registry?.[unitID]?.loadSprites?.(probe, game.map); } catch { /* no artwork */ }
-    game.map.setUnitUidCounter(counter);
-    game.map.markUnitsDirty();
     layers = probe.sprites;
     rosterSprites.set(key, layers);
   }
@@ -962,12 +950,9 @@ function resetInteraction(): void {
   inspected = null;
   actor = null;
   destination = null;
-  unloadIndex = -1;
   pickFields = [];
-  // A transport that moved for an unload that never happened goes back to its
-  // origin — and must be redrawn there, or the sprite stays at the abandoned
-  // destination until something else refreshes the board.
-  if (game?.cancelUnloadMove()) syncUnits();
+  buildingPlan = null;
+  unitPlan = null;
   game?.cancelAction();
   game?.clearSelection();
   renderer.highlights = [];
@@ -977,100 +962,54 @@ function resetInteraction(): void {
 }
 
 /** Rules resolve synchronously; animation only interpolates their visible result. */
-function presentAction<T>(unit: Unit | null, to: { x: number; y: number } | null, run: () => T): T {
+function presentAction<T extends boolean | ActionStep>(order: ActionDescriptor, run: () => T): T {
   if (!game) return run();
+  const unit = order.kind === 'unit' ? game.map.getUnitByUid(order.uid) : null;
+  const to = order.kind === 'unit' ? order.to : order.kind === 'building' ? order.at : null;
+  const finishOrder = battleLog && rng && recordOrder(game, rng, order, battleLog);
+  const recordHits = incomingFire(game, unit, to, i => config?.seats[i]?.controller === 'human', displayName);
   const finish = captureFeedback(game, renderer.liveUnits ?? [], unit, to);
   // The scripts' sounds are heard only for an action the person watching may
   // witness: their own, or one by a unit they can see. Anything else — and
   // every action an AI merely considers — runs with no listener.
   const watcher = fogViewer();
-  const audible = !currentSeatIsAI() || !fogEnabled() || !watcher
-    || (unit !== null && unitVisibleToViewer(unit, watcher));
-  soundBus.sink = audible ? scriptedSound : null;
+  const audible = !currentSeatIsAI() || !watcher
+    || (unit ? unitVisibleToViewer(unit, watcher) : to && watcher.getFieldVisible(to.x, to.y));
+  soundBus.sink = audible && !speed.instant ? scriptedSound : null;
   let result: T;
   try { result = run(); } finally { soundBus.sink = null; }
+  if (result !== true && (typeof result === 'boolean' || result.kind !== 'done')) return result;
+  finishOrder?.();
   const feedback = finish();
-  syncBuildings();
-  syncUnits();
-  const viewer = fogViewer();
-  // Fog grids alone do not represent status/terrain stealth on clear tiles.
-  // Omit an enemy's disappearing route rather than exposing its hidden endpoint.
-  const motionVisible = feedback.movement && (!viewer
-    || feedback.movement.unit.owner === viewer.getPlayerID()
-    || renderer.liveUnits?.some(unit => unit.uid === feedback.movement!.uid));
-  const duration = motionVisible && feedback.movement
-    ? renderer.animateMove(feedback.movement.uid, feedback.movement.path, feedback.movement.unit) : 0;
-  for (const effect of feedback.effects) {
-    if (viewer && !viewer.getFieldVisible(effect.x, effect.y)) continue;
-    const occupant = game.map.getUnitAt(effect.x, effect.y);
-    if (occupant && !unitVisibleToViewer(occupant, viewer)) continue;
-    renderer.addEffect(effect.x, effect.y, effect.text, effect.color, duration);
-    // Cues for what the scripts leave to Commander Wars' battle and capture
-    // screens, which this game does not have.
-    if (effect.text === 'TRAP!') sound.play('trap.wav');
-    else if (effect.text === 'CAPTURED') sound.play('capture_ally.wav');
-    else if (effect.text.startsWith('CAPTURE')) sound.play('capture.wav', { maxSeconds: 1.2 });
-    else if (effect.text.endsWith('HP')) sound.play('cannon_weapon_fire.wav', { gain: 0.8 });
-  }
+  recordHits(reports);
+  syncBoard();
+  if (speed.instant) { requestRender(); return result; }
+  animateFeedback(game, renderer, fogViewer(), feedback, text => {
+    if (text === 'TRAP!') sound.play('trap.wav');
+    else if (text === 'CAPTURED') sound.play('capture_ally.wav');
+    else if (text.startsWith('CAPTURE')) sound.play('capture.wav', { maxSeconds: 1.2 });
+    else if (text.endsWith('HP')) sound.play('cannon_weapon_fire.wav', { gain: 0.8 });
+  });
   requestRender();
   return result;
 }
 
 // --- interaction ----------------------------------------------------------
 
-let unloadIndex = -1;
-
 function openActionMenu(screen: { x: number; y: number }): void {
   if (!game || !actor || !destination) return;
   const items: MenuItem[] = game.availableActions(actor, destination).map(option => ({
-    label: option.label,
+    label: option.id === 'ACTION_BUILD_TEMP_AIRPORT' ? 'Build temporary airfield'
+      : option.id === 'ACTION_BUILD_TEMP_HARBOUR' ? 'Build temporary harbour'
+      : option.label,
     icon: option.icon ? spriteIcon(option.icon) : undefined,
     run: () => runAction(option.id),
   }));
 
-  // Unload is driven here rather than through the script, because
-  // ACTION_UNLOAD is a multi-step action with its own menu and field pickers.
-  const cargo = game.cargoOf(actor);
-  if (cargo.length > 0 && !actor.hasMoved) {
-    for (const { index, unit } of cargo) {
-      items.push({
-        label: `Unload ${displayName(unit.getUnitID())}`,
-        icon: unitIcon(unit.getUnitID(), unit.getOwner()),
-        run: () => beginUnload(index),
-      });
-    }
-  }
-
-  items.push({ label: '-' }, { label: 'Cancel', run: () => { resetInteraction(); requestRender(); } });
+  if (destination.x === actor.x && destination.y === actor.y) items.push(...specialItems(destination));
+  items.push({ label: '-' }, { label: 'Cancel', run: cancelOrder });
   mode = 'choosing';
   openMenu(screen, items);
-}
-
-function beginUnload(index: number): void {
-  if (!game || !actor || !destination) return;
-  if (!presentAction(actor, destination, () => game!.moveForUnload(actor!, destination!.x, destination!.y))) {
-    // A trap commits a shorter move and spends the transport, while cancelling
-    // the planned unload. Refresh the board even though no drop can proceed.
-    resetInteraction();
-    syncBuildings();
-    syncUnits();
-    syncTurn();
-    checkBanner();
-    autosave();
-    requestRender();
-    return;
-  }
-
-  const targets = game.unloadTargets(actor, index);
-  if (targets.length === 0) { resetInteraction(); requestRender(); return; }
-
-  unloadIndex = index;
-  mode = 'unloading';
-  renderer.highlights = targets.map(t => ({ x: t.x, y: t.y, color: '#3fb950' }));
-  renderer.path = [];
-  statusEl.textContent = 'Pick where to unload';
-  syncUnits();
-  requestRender();
 }
 
 function runAction(actionID: string): void {
@@ -1090,7 +1029,25 @@ function runAction(actionID: string): void {
 
   // Everything else goes through the generic multi-step driver: single-step
   // actions finish immediately, the rest ask for a tile or a menu choice.
-  handleStep(presentAction(actor, destination, () => game!.beginAction(actionID, actor!, destination!)));
+  unitPlan = { kind: 'unit', uid: actor.uid, to: { ...destination }, actionId: actionID };
+  handleStep(presentAction(unitPlan, () => game!.beginAction(actionID, actor!, destination!)));
+}
+
+function answerStep(input: string | Point): void {
+  if (!unitPlan || !game) return;
+  (unitPlan.steps ??= []).push(input);
+  handleStep(presentAction(unitPlan, () => typeof input === 'string'
+    ? game!.provideMenu(input) : game!.provideField(input.x, input.y)));
+}
+
+/** Both controllers finish the turn through the same recording boundary. */
+function finishTurn(): void {
+  if (!game || game.over) return;
+  const finish = battleLog && rng && recordOrder(game, rng, { kind: 'endTurn' }, battleLog);
+  lastCycledAt = null;
+  reports[game.currentPlayerIndex] = [];
+  game.endTurn();
+  finish?.();
 }
 
 /** Presents whatever the action needs next, or finishes the turn action. */
@@ -1100,20 +1057,22 @@ function handleStep(step: ActionStep): void {
     case 'field':
       mode = 'picking';
       pickFields = step.fields;
-      renderer.highlights = step.fields.map(f => ({ x: f.x, y: f.y, color: '#ffd23f' }));
+      renderer.highlights = step.fields.map(f => ({ x: f.x, y: f.y, color: '#ffd23f', selectable: true }));
       renderer.path = [];
-      statusEl.textContent = 'Pick a target tile';
+      statusEl.textContent = unitPlan?.actionId === 'ACTION_UNLOAD'
+        ? 'Pick a drop tile or tap elsewhere to cancel' : 'Pick a target tile';
       requestRender();
       return;
 
     case 'menu': {
       mode = 'picking';
       const items: MenuItem[] = step.entries.map(entry => ({
-        label: entry.text || entry.actionID,
+        label: unitPlan?.actionId === 'ACTION_UNLOAD' && entry.actionID === 'ACTION_WAIT'
+          ? (unitPlan.steps?.length ? 'Finish unloading' : 'Move without unloading') : entry.text || entry.actionID,
         detail: entry.cost ? `${entry.cost}G` : undefined,
-        run: () => handleStep(presentAction(actor, destination, () => game!.provideMenu(entry.actionID, entry.cost))),
+        run: () => answerStep(entry.actionID),
       }));
-      items.push({ label: '-' }, { label: 'Cancel', run: () => { game!.cancelAction(); resetInteraction(); requestRender(); } });
+      items.push({ label: '-' }, { label: 'Cancel', run: cancelOrder });
       const anchor = destination
         ? renderer.camera.worldToScreen(destination.x * 16 + 8, destination.y * 16 + 8)
         : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -1121,19 +1080,21 @@ function handleStep(step: ActionStep): void {
       return;
     }
 
-    default:
-      game.cancelAction();
+    case 'done':
       afterTurnAction();
+      return;
+    default:
+      resetInteraction();
+      requestRender();
   }
 }
 
 let pickFields: Array<{ x: number; y: number }> = [];
 
 function afterTurnAction(): void {
+  $('#quick').hidden = true;
   resetInteraction();
-  statusEl.textContent = 'Select a unit';
-  syncBuildings();
-  syncUnits();
+  statusEl.textContent = idlePrompt();
   syncTurn();
   recordUndo();
   checkBanner();
@@ -1150,11 +1111,9 @@ function currentSeatIsAI(): boolean {
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-/**
- * Plays the AI's turn one action at a time, pausing between them so a human can
- * follow what happened. Yielding to the event loop also keeps the page
- * responsive on large maps.
- */
+const pauseDialogs = [picker, setup, settingsDialog, ...['library', 'summary', 'replay'].map(id => $<HTMLDialogElement>('#' + id))];
+const paused = () => pauseDialogs.some(dialog => dialog.open);
+
 /**
  * Brings what the computer is about to do into view. Only for things the
  * person watching may see: scrolling to a hidden unit would give away where it
@@ -1170,8 +1129,8 @@ function followAction(action: Parameters<typeof applyAction>[1]): void {
     focus = action.target ?? action.to;
   } else {
     focus = action.at;
-    if (fogEnabled() && viewer && !viewer.getFieldVisible(focus.x, focus.y)) return;
   }
+  if (viewer && !viewer.getFieldVisible(focus.x, focus.y)) return;
   const camera = renderer.camera;
   const wx = focus.x * 16 + 8, wy = focus.y * 16 + 8;
   if (camera.shows(wx, wy, 48)) return;
@@ -1182,10 +1141,11 @@ function followAction(action: Parameters<typeof applyAction>[1]): void {
 }
 
 async function maybeRunAI(): Promise<void> {
-  if (!game || !env || aiRunning || sceneLoading || game.over) return;
+  if (starting || !game || !env || aiRunning || sceneLoading || game.over || paused()) return;
   if (!currentSeatIsAI()) return;
 
   aiRunning = true;
+  speed.active(true);
   const runningGame = game;
   const runningEnv = env;
   const version = sceneLoadVersion;
@@ -1197,58 +1157,42 @@ async function maybeRunAI(): Promise<void> {
     let guard = 0;
     let acting = -1;
     while (isCurrent() && game && !game.over && currentSeatIsAI() && guard++ < 500) {
+      while (isCurrent() && paused()) await wait(60);
+      if (!isCurrent()) return;
       const seat = agentFor(game.currentPlayerIndex);
-      const legal = seat.usesLegalActions === false ? [] : enumerateActions(game, { maxFieldChoices: 8 });
       if (acting !== game.currentPlayerIndex) {
         acting = game.currentPlayerIndex;
         await seat.beginTurn?.(runningEnv);
         if (!isCurrent()) return;
       }
-      const chosen = await seat.selectAction(runningEnv, legal) ?? { kind: 'endTurn' as const };
+      const chosen = await selectOrder(seat, runningEnv);
+      while (isCurrent() && paused()) await wait(60);
       if (!isCurrent()) return;
 
-      if (chosen.kind === 'endTurn') {
-        lastCycledAt = null;
-        game.endTurn();
+      if (!speed.instant) followAction(chosen);
+      if (chosen.kind === 'endTurn' || !presentAction(chosen, () => applyAction(game!, chosen))) {
+        if (chosen.kind !== 'endTurn') console.warn('AI order failed, ending turn', chosen);
+        finishTurn();
         resetInteraction();
-        syncBuildings();
-        syncUnits();
+        syncBoard();
         syncTurn();
         checkBanner();
         autosave();
         requestRender();
-        break;
-      }
-
-      followAction(chosen);
-
-      // If the chosen action is no longer legal, selecting again would return
-      // the same one forever and hold the board hostage for guard x 160ms.
-      if (!presentAction(chosen.kind === 'unit' ? game.map.getUnitByUid(chosen.uid) : null,
-        chosen.kind === 'unit' ? chosen.to : null, () => applyAction(game!, chosen))) {
-        console.warn('AI proposed an action that could not be applied; ending its turn', chosen);
-        game.endTurn();
-        resetInteraction();
-        syncBuildings();
-        syncUnits();
-        syncTurn();
-        checkBanner();
-        autosave();
-        requestRender();
+        if (currentSeatIsAI()) await wait(speed.delay);
         break;
       }
 
       resetInteraction();
-      syncBuildings();
-      syncUnits();
       syncTurn();
       checkBanner();
       autosave();
       requestRender();
-      do { await wait(40); } while (isCurrent() && renderer.isAnimating);
+      do { await wait(speed.delay); } while (isCurrent() && renderer.isAnimating);
     }
   } finally {
     aiRunning = false;
+    speed.active(false);
     if (!sceneLoading) {
       endTurnButton.disabled = false;
       checkBanner();
@@ -1262,22 +1206,80 @@ async function maybeRunAI(): Promise<void> {
   }
 }
 
+let buildingPlan: BuildingOrder | null = null;
+
+function cancelOrder(): void {
+  resetInteraction();
+  statusEl.textContent = idlePrompt();
+  requestRender();
+}
+
+function specialItems(tile: Point): MenuItem[] {
+  return game ? buildingOrders(game, tile).map(({ label, detail, disabled, order }) => ({
+    label, detail, disabled, run: () => { resetInteraction(); planBuilding(order); },
+  })) : [];
+}
+
+function planBuilding(order: BuildingOrder): void {
+  if (!game) return;
+  const { actionId, at, steps = [] } = order;
+  const step = game.probeBuildingAction(at, actionId, steps);
+  const title = orderName(game, actionId);
+  const deploy = deploymentTile(order);
+  const target = [...steps].reverse().find((s): s is Point => typeof s !== 'string') ?? deploy ?? at;
+  const anchor = renderer.camera.worldToScreen(target.x * 16 + 8, target.y * 16 + 8);
+  const cancel = { label: 'Cancel', run: cancelOrder };
+  buildingPlan = order;
+  renderer.selected = target;
+  renderer.highlights = [];
+  mode = 'choosing';
+  if (step.kind === 'field') {
+    mode = 'picking';
+    pickFields = step.fields;
+    showTargets(step.fields);
+    statusEl.textContent = title + ' · Choose a highlighted tile or tap elsewhere to cancel';
+  } else if (step.kind === 'menu') {
+    openMenu(anchor, [...step.entries.map(entry => ({
+      label: entry.text || entry.actionID, detail: entry.cost ? funds(entry.cost) : undefined,
+      run: () => planBuilding({ ...order, steps: [...steps, entry.actionID] }),
+    })), cancel]);
+  } else if (step.kind === 'done') {
+    const unit = game.map.getUnitAt(target.x, target.y);
+    const detail = deploy && typeof steps[0] === 'string' ? displayName(steps[0])
+      : unit && unitVisibleToViewer(unit, fogViewer()) ? displayName(unit.getUnitID()) : '';
+    const color = actionId === 'ACTION_CRYSTALL_HEAL' ? '#3fb950' : '#f85149';
+    renderer.highlights = buildingArea(game, order).map(point => ({ ...point, color, alpha: 0.3 }));
+    statusEl.textContent = `${title} · ${target.x + 1}, ${target.y + 1}`;
+    openMenu(anchor, [{ label: 'Confirm ' + title.toLowerCase(), detail, run: () => {
+      if (!game || buildingPlan !== order) return;
+      const used = presentAction(order, () => game!.performBuildingAction(at, actionId, steps));
+      if (!used) { cancelOrder(); return; }
+      renderer.addEffect(at.x, at.y, title.toUpperCase(), '#ffd283');
+      afterTurnAction();
+    } }, cancel]);
+  } else cancelOrder();
+  requestRender();
+}
+
 function openBuildMenu(screen: { x: number; y: number }, tile: { x: number; y: number }): void {
   if (!game) return;
   const building = game.map.getTerrain(tile.x, tile.y).getBuilding();
   if (!building) return;
   const owner = building.getOwner() ?? game.currentPlayer;
-  const items: MenuItem[] = game.buildOptions(building).map(option => ({
+  const items: MenuItem[] = (building.canBuildUnits() ? game.buildOptions(building) : []).map(option => ({
     label: displayName(option.id),
     detail: funds(option.cost),
     icon: unitIcon(option.id, owner),
     disabled: !option.affordable,
     run: () => {
-      const built = game!.buildUnit(tile.x, tile.y, option.id);
-      if (built) renderer.addEffect(tile.x, tile.y, 'DEPLOYED', '#85e5ac');
+      const built = presentAction({ kind: 'build', at: { x: tile.x, y: tile.y }, unitId: option.id },
+        () => game!.buildUnit(tile.x, tile.y, option.id));
+      if (!built) { statusEl.textContent = 'Deployment unavailable here'; return; }
+      renderer.addEffect(tile.x, tile.y, 'DEPLOYED', '#85e5ac');
       afterTurnAction();
     },
   }));
+  items.push(...specialItems(tile));
   if (items.length === 0) return;
   openMenu(screen, items);
 }
@@ -1308,7 +1310,7 @@ function showThreatOf(tile: { x: number; y: number }): boolean {
   if (!unit || !game.currentPlayer.isEnemy(unit.getOwner())) return false;
   if (!unitVisibleToViewer(unit, fogViewer())) return false;
 
-  const threatened = threatenedTiles(game.map, unit);
+  const threatened = threatenedTiles(game.map, unit, fogViewer() ?? undefined);
   if (threatened.length === 0) return false;      // a transport has no weapon
 
   inspected = unit;
@@ -1323,7 +1325,7 @@ function onTap(screenX: number, screenY: number): void {
   // The board is read-only while the AI is thinking.
   if (aiRunning || sceneLoading || renderer.isAnimating) return;
   const tile = renderer.tileAt(screenX, screenY);
-  if (!menuEl.hidden) { closeMenu(); if (mode === 'choosing') { resetInteraction(); requestRender(); } return; }
+  if (!menuEl.hidden) { cancelOrder(); return; }
   if (!game || !tile) { renderer.selected = tile; describe(tile); requestRender(); return; }
 
   if (mode === 'targeting' && actor && destination) {
@@ -1337,24 +1339,11 @@ function onTap(screenX: number, screenY: number): void {
       battleAnchor = renderer.camera.screenToWorld(screenX, screenY);
       tacticalPanel.showBattle(game, actor, from, hit, () => {
         if (game !== attackingGame || !game.canControl(attackingUnit) || renderer.isAnimating) return;
-        const victim = game.unitAt(hit.x, hit.y);
-        const hp = victim?.getHp() ?? 0;
-        const fired = presentAction(attackingUnit, from, () => attackingGame.attack(attackingUnit, from, hit));
-        if (fired && sharedGame() && victim && victim.getHp() < hp) {
-          const owner = victim.getOwner();
-          const visible = attackingGame.map.units.includes(attackingUnit)
-            && unitVisibleToViewer(attackingUnit, owner);
-          const terrain = attackingGame.map.getTerrain(from.x, from.y);
-          reports[owner.getPlayerID()].push({
-            x: hit.x, y: hit.y, target: displayName(victim.getUnitID()),
-            source: visible
-              ? displayName(attackingUnit.getUnitID()) + ' from ' + displayName(terrain.getTerrainID())
-              : 'Hidden attacker',
-            loss: Math.round((hp - Math.max(0, victim.getHp())) * 10) / 10,
-            destroyed: victim.getHp() <= 0,
-          });
-        }
-        afterTurnAction();
+        const fired = presentAction({
+          kind: 'unit', uid: attackingUnit.uid, actionId: 'ACTION_FIRE', to: from, target: { x: hit.x, y: hit.y },
+        }, () => attackingGame.attack(attackingUnit, from, hit));
+        if (fired) afterTurnAction();
+        else { resetInteraction(); requestRender(); }
       }, () => {
         tacticalPanel.hide();
         statusEl.textContent = 'Pick a target';
@@ -1372,24 +1361,9 @@ function onTap(screenX: number, screenY: number): void {
 
   if (mode === 'picking') {
     if (pickFields.some(f => f.x === tile.x && f.y === tile.y)) {
-      handleStep(presentAction(actor, destination, () => game!.provideField(tile.x, tile.y)));
-    } else {
-      game.cancelAction();
-      resetInteraction();
-      requestRender();
-    }
-    return;
-  }
-
-  if (mode === 'unloading' && actor && unloadIndex >= 0) {
-    if (presentAction(actor, { x: actor.x, y: actor.y }, () => game!.unloadUnit(actor!, unloadIndex, tile.x, tile.y))) {
-      renderer.addEffect(tile.x, tile.y, 'UNLOADED', '#85e5ac');
-      actor.hasMoved = true;
-      afterTurnAction();
-      return;
-    }
-    resetInteraction();
-    requestRender();
+      if (buildingPlan) planBuilding({ ...buildingPlan, steps: [...(buildingPlan.steps ?? []), tile] });
+      else answerStep(tile);
+    } else cancelOrder();
     return;
   }
 
@@ -1417,15 +1391,21 @@ function onTap(screenX: number, screenY: number): void {
     showRange();
   } else if (showThreatOf(tile)) {
     // Nothing else to do: the overlay is the whole interaction.
-  } else if (game.canProduceAt(tile.x, tile.y)) {
+  } else if (apparentCanProduceAt(game, tile.x, tile.y)) {
     openBuildMenu({ x: screenX, y: screenY }, tile);
+  } else {
+    const orders = specialItems(tile);
+    if (orders.length) {
+      mode = 'choosing';
+      openMenu({ x: screenX, y: screenY }, [...orders, { label: 'Cancel', run: cancelOrder }]);
+    }
   }
   describe(tile);
   requestRender();
 }
 
 new PointerControls(canvas, renderer.camera, {
-  onChange: () => { closeMenu(); requestRender(); },
+  onChange: () => { if (!menuEl.hidden) cancelOrder(); requestRender(); },
   onTap,
   onLongPress: () => {
     if (aiRunning || sceneLoading || renderer.isAnimating) return;
@@ -1442,12 +1422,9 @@ new PointerControls(canvas, renderer.camera, {
 
 endTurnButton.addEventListener('click', () => {
   if (aiRunning || sceneLoading || renderer.isAnimating) return;
-  lastCycledAt = null;
-  // Before the turn changes hands, not after: a half-entered unload must put
-  // its transport back first, so end-of-turn hooks see it where it really is.
   resetInteraction();
-  if (game && sharedGame()) reports[game.currentPlayerIndex] = [];
-  game?.endTurn();
+  finishTurn();
+  syncBoard();
   coverBoard();
   afterTurnAction();
 });
@@ -1458,7 +1435,8 @@ observerButton.addEventListener('click', cycleObserver);
 window.addEventListener('keydown', event => {
   if (pass.open || report.open) return;
   const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
-  const dialogOpen = picker.open || setup.open || settingsDialog.open;
+  const dialogOpen = document.querySelector('dialog[open]') !== null;
+  if (dialogOpen) return;
   if (!typing && !dialogOpen && !event.repeat && !event.altKey
       && (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z')
         || (!event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'u'))) {
@@ -1486,7 +1464,10 @@ function checkBanner(): void {
   if (!over) return;
   // A turn limit with no nominated winner defeats everyone, so there may be
   // no survivor to name.
-  $('#banner-title').textContent = over.winner < 0 ? 'Draw' : `Player ${over.winner + 1} wins`;
+  const winners = game!.map.players.filter(player => player.team === over.winningTeam);
+  $('#banner-title').textContent = over.winner < 0 ? 'Draw'
+    : winners.length > 1 ? `Team ${over.winningTeam + 1} wins` : `Player ${over.winner + 1} wins`;
+  $('#watchBattle').hidden = !battleLog?.events.length;
   $('#banner-text').textContent = over.reason === 'hq-captured' ? 'Enemy HQ captured.'
     : over.reason === 'no-units' ? 'All enemy forces eliminated.'
     : ruleNameFor(over.ruleID);
@@ -1495,20 +1476,38 @@ function checkBanner(): void {
 }
 /** Names the rule that ended it, using the script's own wording. */
 function ruleNameFor(ruleID: string | null): string {
-  const info = victoryRuleInfos.find(entry => entry.ruleID === ruleID);
-  return info ? `${info.name}.` : 'The game is over.';
+  return ruleID ? `${displayName(ruleID)}.` : 'The game is over.';
 }
 $('#banner-close').addEventListener('click', () => { bannerEl.hidden = true; });
 
 // --- loading --------------------------------------------------------------
 
-async function loadScene(id: string, saved?: SavedGame): Promise<void> {
+async function loadScene(id: string, saved?: SavedGame, prepared?: Scene): Promise<void> {
+  // Validate a replacement in isolation. An incompatible file must leave the
+  // current position, its automation, and the random stream intact.
+  let resumed: Game | undefined;
+  if (saved) {
+    if (!registry || !rng) throw new Error('Game rules are unavailable');
+    requireSaveScripts(registry, saved);
+    const luck = rng.getState();
+    try {
+      resumed = new Game(gameMapFromScene(saved.scene, registry, saved.config), registry, animations, {
+        victoryRules: saved.config.victoryRules,
+        resume: { currentPlayer: saved.state.currentPlayerIndex, day: saved.state.day },
+      });
+      restoreSave(resumed, rng, saved);
+    } finally { rng.setState(luck); }
+    config = saved.config;
+    currentMapId = saved.mapId;
+    observerSeat = null;
+  }
   let loaded = false;
   const version = ++sceneLoadVersion;
-  sceneLoading = true;
+  setSceneLoading(true);
   resetInteraction();
   renderer.clearAnimations();
   agents.clear();
+  battleLog = null;
   game = null;
   env = null;
   syncTurn();
@@ -1519,26 +1518,25 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
   history.replaceState(null, '', url);
 
   try {
-    const loadedScene: Scene = saved?.scene ?? await (await fetch(asset(`scenes/${id}.json`))).json();
+    const loadedScene: Scene = saved?.scene ?? prepared ?? await maps.fetchScene(id);
     if (version !== sceneLoadVersion) return;
     scene = loadedScene;
     await renderer.load(loadedScene);
     if (version !== sceneLoadVersion) return;
     bannerEl.hidden = true;
-    reports = saved?.reports ?? [[], []];
+    reports = saved?.reports ?? scene.players.map(() => []);
     resetInteraction();
 
     if (registry) {
-      config ??= defaultConfig(
-        scene!.players.length, scene!.players.map(p => p.army), scene!.players[0]?.funds ?? 0);
-      game = new Game(gameMapFromScene(scene!, registry, config), registry, animations,
+      config ??= sceneConfig(scene);
+      game = resumed ?? new Game(gameMapFromScene(scene!, registry, config), registry, animations,
         { victoryRules: config.victoryRules });
       if (saved && rng) {
-        restoreSave(game, rng, saved);
+        rng.setState(saved.rngState);
         if (saved.passing === true) coverBoard();
         for (const [seat, value] of Object.entries(saved.agentStates ?? {})) {
           const entry = value as { key?: string; state?: unknown };
-          if (!entry || entry.key !== config.seats[Number(seat)]?.agent) continue;
+          if (!entry?.key || entry.key !== config.seats[Number(seat)]?.agent) continue;
           const agent = agentFor(Number(seat));
           if (agent instanceof NormalAi || agent instanceof CoordinatedAi) agent.loadState(entry.state);
         }
@@ -1546,6 +1544,7 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
       // The script RNG must ride along: explore() rewinds it around simulated
       // battles, and without it the AI's deliberation would consume the luck
       // stream the real game draws from.
+      battleLog = saved?.history ?? startHistory(game, !!saved);
       env = new GameEnvironment(game.map, registry,
         { maxFieldChoices: 8, rng: rng ?? undefined }, game);
     } else {
@@ -1553,12 +1552,19 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
       env = null;
       renderer.liveUnits = null;
     }
-    syncBuildings();
-    syncUnits();
+    syncBoard();
     syncTurn();
 
-    titleEl.textContent = `${scene!.name}${scene!.author ? ` — ${scene!.author}` : ''}`;
-    statusEl.textContent = `${scene!.width}×${scene!.height} · ${scene!.players.length}P`;
+    $('#quick').hidden = !autosaveAllowed || id !== DEFAULT_MAP_ID || !!config?.seats.some(s => s.controller === 'ai')
+      || config?.passDevice !== undefined || !battleLog || !!battleLog.partial || !!battleLog.events.length;
+    titleEl.textContent = scene.name;
+    if (scene.author) {
+      const byline = document.createElement('span');
+      byline.textContent = ' — ' + scene.author;
+      titleEl.append(byline);
+    }
+    titleEl.title = titleEl.textContent;
+    statusEl.textContent = game ? idlePrompt() : `${scene!.width}×${scene!.height} · ${scene!.players.length}P`;
 
     // Debug affordances: ?select=x,y picks a unit up and ?to=x,y walks it to a
     // destination and opens the action menu, so any board state is reproducible
@@ -1586,8 +1592,7 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
       if (buildId && game.canProduceAt(select.x, select.y)) {
         game.buildUnit(select.x, select.y, buildId);
         closeMenu();
-        syncBuildings();
-        syncUnits();
+        syncBoard();
         syncTurn();
       }
 
@@ -1612,8 +1617,7 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
             game.performAction(perform, actor, destination ?? to);
           }
           closeMenu();
-          syncBuildings();
-          syncUnits();
+          syncBoard();
           syncTurn();
           renderer.path = [];
         } else {
@@ -1621,19 +1625,23 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
         }
       }
     }
+    if (game && !saved && (params.has('do') || params.has('build'))) {
+      battleLog = startHistory(game, true);
+      resetUndo();
+    }
     requestRender();
     loaded = true;
   } finally {
     if (version === sceneLoadVersion) {
-      sceneLoading = false;
+      setSceneLoading(false);
       if (loaded && game) {
         checkBanner();
         if (saved) {
           saveStatus(`Resumed the match saved on this device at ${new Date(saved.savedAt).toLocaleString()}.`);
-          statusEl.textContent = 'Match resumed';
+          statusEl.textContent = idlePrompt();
         } else autosave();
       }
-      endTurnButton.disabled = aiRunning;
+      if (loaded) syncTurn();
       if (loaded) void maybeRunAI();
     }
   }
@@ -1641,308 +1649,59 @@ async function loadScene(id: string, saved?: SavedGame): Promise<void> {
 
 let index: IndexEntry[] = [];
 let currentMapId = '';
+let maps: ReturnType<typeof mapBrowser>;
 
-/** Current map-browser filters. */
-const filters = { search: '', players: '', size: '', category: '' };
-
-function matchesFilters(entry: IndexEntry): boolean {
-  const needle = filters.search.trim().toLowerCase();
-  if (needle && !entry.name.toLowerCase().includes(needle)
-    && !entry.author.toLowerCase().includes(needle)
-    && !entry.category.toLowerCase().includes(needle)) return false;
-
-  if (filters.players && entry.playerCount !== Number(filters.players)) return false;
-  if (filters.category && entry.category !== filters.category) return false;
-
-  if (filters.size) {
-    // Longest side is a better sense of "how big does this feel" than area.
-    const extent = Math.max(entry.width, entry.height);
-    if (filters.size === 'small' && extent > 20) return false;
-    if (filters.size === 'medium' && (extent <= 20 || extent > 40)) return false;
-    if (filters.size === 'large' && extent <= 40) return false;
-  }
-  return true;
-}
-
-/** "2_player" -> "2 players", "advance_wars_1_campaign.camp" -> "Advance Wars 1 campaign". */
-function categoryLabel(category: string): string {
-  const players = /^(\d+)_player$/.exec(category);
-  if (players) return `${players[1]} players`;
-  const words = category.replace(/\.camp$/, '').replace(/_/g, ' ').trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** Thumbnails are drawn when a row scrolls into view; 570 scenes are not fetched up front. */
-const previewScenes = new Map<string, Promise<Scene>>();
-const previewObserver = new IntersectionObserver(entries => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    previewObserver.unobserve(entry.target);
-    const preview = entry.target as HTMLCanvasElement;
-    const id = preview.dataset.map!;
-    let pending = previewScenes.get(id);
-    if (!pending) {
-      pending = fetch(asset(`scenes/${id}.json`)).then(response => response.json() as Promise<Scene>);
-      previewScenes.set(id, pending);
-    }
-    void pending.then(mapScene => {
-      const cell = overviewCell(mapScene, preview.width, preview.height);
-      const ctx = preview.getContext('2d')!;
-      ctx.translate((preview.width - mapScene.width * cell) / 2, (preview.height - mapScene.height * cell) / 2);
-      drawOverview(ctx, mapScene, cell);
-      preview.classList.add('map-preview--ready');
-    }).catch(() => { /* a missing preview is not worth a message */ });
-  }
-}, { root: $('#list'), rootMargin: '200px' });
-
-function renderList(): void {
-  const listEl = $<HTMLUListElement>('#list');
-  const matches = index.filter(matchesFilters);
-  $('#filterCount').textContent = `${matches.length} map${matches.length === 1 ? '' : 's'}`;
-  previewObserver.disconnect();
-
-  listEl.replaceChildren(...matches.slice(0, 300).map(entry => {
-    const li = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    const preview = document.createElement('canvas');
-    preview.className = 'map-preview';
-    preview.width = 144;
-    preview.height = 108;
-    preview.dataset.map = entry.id;
-    preview.setAttribute('aria-hidden', 'true');
-    const text = document.createElement('span');
-    const detail = `${entry.width}×${entry.height} · ${categoryLabel(entry.category)}`
-      + (entry.author ? ` · by ${entry.author}` : '');
-    text.innerHTML = `${escapeHtml(entry.name)}<small>${escapeHtml(detail)}</small>`;
-    button.append(preview, text);
-    button.addEventListener('click', () => { picker.close(); void openSetup(entry); });
-    li.append(button);
-    previewObserver.observe(preview);
-    return li;
-  }));
-}
+const viewer = replayViewer(sprites, asset('scripts.json'));
+const summary = (save: SavedGame) => showResults(save, viewer.open, registry ?? undefined);
+library({
+  current: currentSave,
+  registry: () => registry,
+  beforeOpen() {
+    if (aiRunning) return;
+    resetInteraction();
+    syncBoard();
+    requestRender();
+  },
+  async load(save) {
+    await loadScene(save.mapId, save);
+    autosaveAllowed = true;
+    autosave();
+  },
+  watch: viewer.open,
+  results: summary,
+});
+$('#statsOpen').onclick = () => {
+  const save = currentSave();
+  if (save) summary(save);
+};
+$('#watchBattle').onclick = () => {
+  const save = currentSave();
+  if (save) void viewer.open(save);
+};
 
 // --- game setup -----------------------------------------------------------
 
-let pendingMap: IndexEntry | null = null;
-let pendingScene: Scene | null = null;
+let setupRequest = 0;
 
 /** Picking a map opens setup rather than starting immediately. */
-async function openSetup(entry: IndexEntry): Promise<void> {
-  pendingMap = entry;
-  pendingScene = await (await fetch(asset(`scenes/${entry.id}.json`))).json();
-  const scene = pendingScene!;
-
-  $('#setupTitle').textContent = scene.name;
-  $('#setupNote').textContent =
-    `${scene.width}×${scene.height} · ${scene.players.length} players`
-    + (scene.author ? ` · by ${scene.author}` : '');
-
-  const draft = defaultConfig(
-    scene.players.length,
-    scene.players.map(p => p.army),
-    scene.players[0]?.funds ?? 0,
-  );
-  // Carry the current rules across so a new map keeps your preferences.
-  if (config) {
-    draft.fog = config.fog;
-    draft.startingFunds = config.startingFunds;
-    draft.unitLimit = config.unitLimit;
-    draft.victoryRules = { ...config.victoryRules };
+async function openSetup(entry: IndexEntry, linked = false, quick = false): Promise<void> {
+  const request = ++setupRequest;
+  const fromPicker = picker.open;
+  let scene: Scene;
+  try { scene = await maps.fetchScene(entry.id); }
+  catch {
+    if (request !== setupRequest) return;
+    if (quick && setup.open) $('#setupWarning').textContent = 'Quick play unavailable. Connect and try again.';
+    else if (picker.open) maps.error('Map unavailable. Connect and try again.');
+    else statusEl.textContent = 'Map unavailable offline. Your current match is safe.';
+    return;
   }
-
-  ($('#cfgFog') as HTMLSelectElement).value = draft.fog;
-  ($('#cfgFunds') as HTMLInputElement).value = String(draft.startingFunds);
-  ($('#cfgUnitLimit') as HTMLInputElement).value = String(draft.unitLimit);
-  ($('#cfgIncome') as HTMLSelectElement).value = String(draft.fundsModifier);
-  updateRuleHints();
-  $('#passOption').hidden = draft.seats.length !== 2;
-  $<HTMLInputElement>('#cfgPass').checked = config?.passDevice ?? true;
-  renderSeats(draft, scene);
-  renderVictoryRules(draft, scene);
-  setupDraft = draft;
-  setup.showModal();
-}
-
-let setupDraft: GameConfig | null = null;
-let victoryRuleInfos: VictoryRuleInfo[] = [];
-
-/**
- * Builds the victory-condition controls from the rule scripts themselves —
- * names, help text, input kinds, defaults and maxima all come from
- * gamerules/victory/*.js, so nothing here has to know what a rule does.
- */
-function renderVictoryRules(draft: GameConfig, scene: Scene): void {
-  const host = $('#victoryRules');
-  host.replaceChildren();
-  if (!registry) return;
-
-  // The rules read the board to work out their defaults — the capture target
-  // scales with the number of properties — so they need a real map.
-  victoryRuleInfos = describeVictoryRules(gameMapFromScene(scene, registry, draft), registry);
-
-  for (const info of victoryRuleInfos) {
-    const values = draft.victoryRules[info.ruleID]
-      ?? info.items.map(item => item.defaultValue);
-
-    const block = document.createElement('div');
-    block.className = 'rule';
-    const head = document.createElement('div');
-    head.className = 'rule__head';
-
-    const [first] = info.items;
-    if (first?.type === 'checkbox') {
-      const toggle = document.createElement('input');
-      toggle.type = 'checkbox';
-      toggle.id = `vr-${info.ruleID}-0`;
-      toggle.checked = values[0] !== 0;
-      head.append(toggle);
-    }
-    const title = document.createElement('strong');
-    title.textContent = info.name;
-    head.append(title);
-
-    if (first?.type === 'spinbox') {
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.id = `vr-${info.ruleID}-0`;
-      input.min = '0';
-      input.max = String(first.maxValue);
-      input.value = String(values[0] ?? first.defaultValue);
-      head.append(input);
-    }
-    block.append(head);
-
-    if (info.description) {
-      const note = document.createElement('div');
-      note.className = 'rule__desc';
-      // Rule text carries the engine's own inline markup (<r>, <div c='#0f0'>),
-      // which means nothing to a browser — strip it rather than inject it.
-      note.textContent = info.description.replace(/<[^>]*>/g, '');
-      block.append(note);
-    }
-
-    const extras = info.items.slice(1);
-    if (extras.length > 0) {
-      const row = document.createElement('div');
-      row.className = 'rule__items';
-      extras.forEach((item, offset) => {
-        const index = offset + 1;
-        const label = document.createElement('label');
-        const input = document.createElement('input');
-        input.id = `vr-${info.ruleID}-${index}`;
-        if (item.type === 'checkbox') {
-          input.type = 'checkbox';
-          input.checked = (values[index] ?? item.defaultValue) !== 0;
-        } else {
-          input.type = 'number';
-          input.min = '0';
-          input.max = String(item.maxValue);
-          input.value = String(values[index] ?? item.defaultValue);
-        }
-        // Checkbox reads "[x] Team counter"; a number reads "Unit value [60]".
-        if (item.type === 'checkbox') label.append(input, document.createTextNode(` ${item.name}`));
-        else label.append(document.createTextNode(`${item.name} `), input);
-        row.append(label);
-      });
-      block.append(row);
-    }
-    host.append(block);
-  }
-}
-
-/** Reads the controls back into rule values. */
-function readVictoryRules(): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
-  for (const info of victoryRuleInfos) {
-    out[info.ruleID] = info.items.map((item, index) => {
-      const input = document.getElementById(`vr-${info.ruleID}-${index}`) as HTMLInputElement | null;
-      if (!input) return item.defaultValue;
-      if (item.type === 'checkbox') return input.checked ? 1 : 0;
-      const value = Math.round(Number(input.value));
-      return Number.isFinite(value) ? Math.min(Math.max(value, 0), item.maxValue) : 0;
-    });
-  }
-  return out;
-}
-
-/** Reads a numeric field, clamping it into range so the form cannot go negative. */
-function readClamped(id: string, bounds: { min: number; max: number }): number {
-  const input = $<HTMLInputElement>(id);
-  const value = Math.round(Number(input.value));
-  const clamped = Number.isFinite(value)
-    ? Math.min(Math.max(value, bounds.min), bounds.max)
-    : bounds.min;
-  // Write it back so the field always shows what will actually be used.
-  if (String(clamped) !== input.value) input.value = String(clamped);
-  return clamped;
-}
-
-/** Spells out what the zero values mean, since both read as "unset" otherwise. */
-function updateRuleHints(): void {
-  const funds = readClamped('#cfgFunds', LIMITS.startingFunds);
-  const limit = readClamped('#cfgUnitLimit', LIMITS.unitLimit);
-  $('#cfgFundsHint').textContent = funds === 0 ? 'day-1 income only' : '';
-  $('#cfgUnitLimitHint').textContent = limit === 0 ? 'unlimited' : `max ${limit} per player`;
-}
-
-const ARMIES = ['OS', 'BM', 'GE', 'YC', 'BH', 'BG', 'MA', 'AC', 'BD', 'DM', 'GS', 'PF', 'TI'];
-
-function renderSeats(draft: GameConfig, scene: Scene): void {
-  const body = $<HTMLTableSectionElement>('#seatRows');
-  body.replaceChildren(...draft.seats.map((seat, index) => {
-    const row = document.createElement('tr');
-
-    const seatCell = document.createElement('td');
-    const dot = document.createElement('span');
-    dot.className = 'seat-dot';
-    dot.style.background = scene.players[index]?.color ?? playerColor(index);
-    seatCell.append(dot, document.createTextNode(`P${index + 1}`));
-
-    const armyCell = document.createElement('td');
-    armyCell.append(select(ARMIES, seat.army, value => { seat.army = value; }));
-
-    const teamCell = document.createElement('td');
-    const teams = draft.seats.map((_, i) => String(i + 1));
-    teamCell.append(select(teams, String(seat.team + 1), value => { seat.team = Number(value) - 1; }));
-
-    // Controller and opponent share a cell: the opponent picker is meaningless
-    // for a human seat, so it appears only when one is needed.
-    const controlCell = document.createElement('td');
-    // The shipped value net was trained before the damage formula was fixed, so
-    // it prices fights by rules the game no longer has. It stays loadable for a
-    // saved battle that uses it and is otherwise not offered until retrained.
-    const offered = Object.keys(AGENTS).filter(key => key !== 'valuenet' || seat.agent === 'valuenet');
-    const opponent = select(offered, seat.agent ?? 'heuristic',
-      value => { seat.agent = value; }, {
-        heuristic: 'Greedy (fast)', commanderwars: 'Commander Wars', coordinated: 'Coordinated (experimental)',
-        planner: 'Planner', valuenet: 'Planner + value net (outdated model)',
-      });
-    opponent.hidden = seat.controller !== 'ai';
-    controlCell.append(select(['human', 'ai'], seat.controller, value => {
-      seat.controller = value as SeatController;
-      $('#passOption').hidden = draft.seats.length !== 2 || draft.seats.some(s => s.controller === 'ai');
-      opponent.hidden = seat.controller !== 'ai';
-    }, { human: 'Human', ai: 'Computer' }), opponent);
-
-    row.append(seatCell, armyCell, teamCell, controlCell);
-    return row;
-  }));
-}
-
-function select(values: string[], current: string, onChange: (value: string) => void,
-  labels: Record<string, string> = {}): HTMLSelectElement {
-  const element = document.createElement('select');
-  element.replaceChildren(...values.map(value => {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = labels[value] ?? value;
-    if (value === current) option.selected = true;
-    return option;
-  }));
-  element.addEventListener('change', () => onChange(element.value));
-  return element;
+  if (request !== setupRequest || (fromPicker && !picker.open) || (quick && !setup.open)) return;
+  if (picker.open) picker.close();
+  const luck = rng?.getState();
+  const current = entry.id === currentMapId && !quick ? config : null;
+  try { showSetup(scene, registry, current, linked, startMatch, quick); }
+  finally { if (luck !== undefined) rng?.setState(luck); }
 }
 
 function parsePoint(value: string | null): { x: number; y: number } | null {
@@ -1951,49 +1710,35 @@ function parsePoint(value: string | null): { x: number; y: number } | null {
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-
-$('#pick').addEventListener('click', () => { renderList(); picker.showModal(); });
+$('#pick').addEventListener('click', () => { maps?.open(); });
 $('#newgame').addEventListener('click', () => {
   const entry = index.find(e => e.id === currentMapId) ?? index[0];
   if (entry) void openSetup(entry);
 });
-$('#close').addEventListener('click', () => picker.close());
-$<HTMLInputElement>('#search').addEventListener('input', e => {
-  filters.search = (e.target as HTMLInputElement).value;
-  renderList();
-});
-for (const [id, key] of [['#filterPlayers', 'players'], ['#filterSize', 'size'], ['#filterCategory', 'category']] as const) {
-  $<HTMLSelectElement>(id).addEventListener('change', e => {
-    (filters as Record<string, string>)[key] = (e.target as HTMLSelectElement).value;
-    renderList();
-  });
+function startMatch(scene: Scene, draft: GameConfig): void {
+  rememberSetup(draft);
+  config = draft;
+  autosaveAllowed = true;
+  observerSeat = null;
+  currentMapId = scene.id;
+  setup.close();
+  void loadScene(scene.id, undefined, scene);
 }
 
-$('#setupCancel').addEventListener('click', () => setup.close());
-for (const id of ['#cfgFunds', '#cfgUnitLimit']) {
-  $<HTMLInputElement>(id).addEventListener('input', updateRuleHints);
-  $<HTMLInputElement>(id).addEventListener('blur', updateRuleHints);
-}
-$('#setupStart').addEventListener('click', () => {
-  if (!setupDraft || !pendingMap) return;
-  setupDraft.passDevice = $<HTMLInputElement>('#cfgPass').checked;
-  setupDraft.fog = ($('#cfgFog') as HTMLSelectElement).value as GameConfig['fog'];
-  setupDraft.startingFunds = readClamped('#cfgFunds', LIMITS.startingFunds);
-  setupDraft.unitLimit = readClamped('#cfgUnitLimit', LIMITS.unitLimit);
-  setupDraft.fundsModifier = Number(($('#cfgIncome') as HTMLSelectElement).value) || 1;
-  setupDraft.victoryRules = readVictoryRules();
-  // Clamp in the model too: the form is not the only way in.
-  config = sanitizeConfig(setupDraft);
-  autosaveAllowed = true;
-  // A fresh game starts omniscient; the previous game's choice should not
-  // silently carry over into one with different seats.
-  observerSeat = null;
-  currentMapId = pendingMap.id;
-  setup.close();
-  void loadScene(pendingMap.id);
+$('#quick').addEventListener('click', async () => {
+  if (!maps || sceneLoading || aiRunning) return;
+  const version = sceneLoadVersion;
+  try {
+    const quick = await maps.fetchScene(QUICK_MAP_ID);
+    if (version === sceneLoadVersion && !paused() && !$('#quick').hidden) startMatch(quick, quickConfig(quick));
+  } catch { statusEl.textContent = 'Quick play is unavailable. Try Maps.'; }
 });
+
+$('#quickPreset').onclick = () => {
+  const entry = index.find(item => item.id === QUICK_MAP_ID);
+  if (entry) void openSetup(entry, false, true);
+};
+
 $('#fit').addEventListener('click', () => {
   renderer.camera.fit(renderer.worldWidth, renderer.worldHeight);
   requestRender();
@@ -2017,7 +1762,7 @@ soundToggle.addEventListener('change', () => {
 
 $<HTMLInputElement>('#optDim').addEventListener('change', e => {
   options.dimSpent = (e.target as HTMLInputElement).checked;
-  syncUnits();
+  syncBoard();
   requestRender();
 });
 /** The bars lie over the canvas; tell the camera how much of it they cover. */
@@ -2053,15 +1798,7 @@ async function main(): Promise<void> {
   const aiSeats = initial.get('ai');
   sprites.setManifest(await (await fetch(asset('sprites/index.json'))).json());
   index = await (await fetch(asset('scenes/index.json'))).json();
-  const categories = [...new Set(index.map(e => e.category))].sort();
-  $<HTMLSelectElement>('#filterCategory').append(...categories.map(category => {
-    const option = document.createElement('option');
-    option.value = category;
-    option.textContent = categoryLabel(category);
-    return option;
-  }));
-  renderList();
-
+  maps = mapBrowser(index, asset, openSetup);
   try {
     const boot = await bootstrapBrowser(asset('scripts.json'));
     registry = boot.registry;
@@ -2075,16 +1812,16 @@ async function main(): Promise<void> {
 
   const requested = initial.get('map');
   const startup = index.find(e => e.id === requested)
-    // Categories come from the map directory names, which use underscores.
-    ?? index.find(e => e.category === 'pre_deployed')
+    ?? index.find(e => e.id === DEFAULT_MAP_ID)
     ?? index[0];
   let saved: SavedGame | undefined;
-  const explicitStart = ['new', 'select', 'to', 'build', 'do', 'repeat', 'tap', 'press', 'fog', 'ai']
-    .some(key => initial.has(key));
+  // Only an explicit fresh-start command may bypass a working autosave.
+  // Map links and debug controls are otherwise previews when a match exists.
+  const explicitStart = initial.get('new') === '1';
   if (registry && !explicitStart) {
     try {
       const result = readSave(localStorage);
-      if (result.status === 'ready' && (!requested || requested === result.save.mapId)) saved = result.save;
+      if (result.status === 'ready') saved = result.save;
       else if (result.status === 'invalid') {
         autosaveAllowed = false;
         saveStatus('The previous save could not be read. Use New to replace it.', true);
@@ -2093,23 +1830,24 @@ async function main(): Promise<void> {
     } catch { saveStatus('Autosave unavailable in this browser.', true); }
   }
   if (saved) {
-    currentMapId = saved.mapId;
-    config = saved.config;
     try { await loadScene(saved.mapId, saved); }
     catch (error) {
       console.error('Could not resume saved match', error);
+      autosaveAllowed = false;
       game = null;
       env = null;
-      sceneLoading = false;
+      setSceneLoading(false);
       syncTurn();
       saveStatus('This save could not be resumed. Use New to start a match.', true);
       statusEl.textContent = 'Could not resume match';
     }
   } else if (startup) {
-    currentMapId = startup.id;
-    const scene: Scene = await (await fetch(asset(`scenes/${startup.id}.json`))).json();
-    config = defaultConfig(
-      scene.players.length, scene.players.map(p => p.army), scene.players[0]?.funds ?? 0);
+    const scene = await maps.fetchScene(startup.id).catch(error => {
+      if (startup.id === DEFAULT_MAP_ID) throw error;
+      return maps.fetchScene(DEFAULT_MAP_ID);
+    });
+    currentMapId = scene.id;
+    config = sceneConfig(scene);
     if (startFogged) config.fog = 'war';
     if (aiSeats) {
       const wanted = aiSeats === 'all'
@@ -2119,12 +1857,13 @@ async function main(): Promise<void> {
         if (config.seats[index]) config.seats[index].controller = 'ai';
       }
     }
-    await loadScene(startup.id);
+    await loadScene(scene.id, undefined, scene);
+    if (startup.id !== scene.id) statusEl.textContent = 'Requested map unavailable. Opened a starter map.';
   }
 
   // ?tap=x,y synthesises a real pointer gesture on a tile, so the whole input
   // path (PointerControls included) can be exercised without a human finger.
-  const tapAt = parsePoint(initial.get('tap'));
+  const tapAt = !saved && parsePoint(initial.get('tap'));
   if (tapAt) {
     const screen = renderer.camera.worldToScreen(tapAt.x * 16 + 8, tapAt.y * 16 + 8);
     const rect = canvas.getBoundingClientRect();
@@ -2138,7 +1877,7 @@ async function main(): Promise<void> {
 
   // ?press=<id> clicks a control (optionally N times: ?press=nextunit,3), so
   // button-driven flows can be exercised headlessly too.
-  const press = initial.get('press');
+  const press = !saved && initial.get('press');
   if (press) {
     const [id, times] = press.split(',');
     const button = document.getElementById(id);
@@ -2150,7 +1889,9 @@ async function main(): Promise<void> {
   // ?ui=maps|setup|settings opens a dialog on load, so any screen can be
   // reproduced from a URL.
   const ui = initial.get('ui');
-  if (ui === 'maps') { renderList(); picker.showModal(); }
+  if (saved && requested && requested !== saved.mapId && requested === startup?.id) {
+    await openSetup(startup, true);
+  } else if (ui === 'maps') { maps?.open(); }
   else if (ui === 'setup' && startup) await openSetup(startup);
   else if (ui === 'settings') settingsDialog.showModal();
 
@@ -2162,13 +1903,34 @@ async function main(): Promise<void> {
   history.replaceState(null, '', cleanUrl);
 }
 
-void main();
+for (const modal of pauseDialogs) modal.addEventListener('close', () => { void maybeRunAI(); });
+void main().then(() => { starting = false; void maybeRunAI(); }).catch(error => {
+  console.error('Could not open game', error);
+  if (index.length) setSceneLoading(false);
+  titleEl.textContent = 'Game unavailable';
+  statusEl.textContent = 'Connect and reload to download this map.';
+});
 
-// Register the worker after boot so it never delays first paint. Dev builds
-// skip it: a cache-first worker in front of HMR is nothing but confusing.
+// The first installation includes hundreds of images. Let players know when
+// the worker has finished installing before they disconnect the device.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(asset('sw.js'), { scope: BASE }).catch(error => {
+    const status = $('#offlineStatus');
+    status.hidden = false;
+    status.textContent = 'Preparing offline play. Stay connected until the download finishes.';
+    const unavailable = () => {
+      if (!navigator.serviceWorker.controller) status.textContent = 'Offline play unavailable. Reconnect and reload to try again.';
+    };
+    void navigator.serviceWorker.ready.then(() => {
+      status.textContent = `Ready offline. Play the ${STARTER_MAPS.length} recommended maps or resume a save.`;
+    });
+    navigator.serviceWorker.register(asset('sw.js'), { scope: BASE }).then(registration => {
+      const installing = registration?.installing;
+      installing?.addEventListener('statechange', () => {
+        if (installing.state === 'redundant' && !registration.active) unavailable();
+      });
+    }).catch(error => {
+      unavailable();
       console.warn('service worker registration failed', error);
     });
   });

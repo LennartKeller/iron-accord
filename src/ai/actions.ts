@@ -53,6 +53,8 @@ export interface EnumerateOptions {
   maxDestinationsPerUnit?: number;
   /** Skip production entirely. */
   includeBuild?: boolean;
+  /** For policies that can handle a refused purchase on a concealed blocker. */
+  apparentProduction?: boolean;
   /**
    * Cap the tiles enumerated for a multi-step FIELD choice. ACTION_MISSILE makes
    * the whole map selectable, which would otherwise dominate the branching
@@ -136,7 +138,7 @@ export function enumerateActions(game: Game, options: EnumerateOptions = {}): Ac
   if (options.includeBuild !== false) {
     for (let y = 0; y < game.map.height; y++) {
       for (let x = 0; x < game.map.width; x++) {
-        if (!game.canProduceAt(x, y)) continue;
+        if (!game.canProduceAt(x, y, options.apparentProduction ? player : undefined)) continue;
         const building = game.map.getTerrain(x, y).getBuilding()!;
         for (const option of game.buildOptions(building)) {
           if (option.affordable) actions.push({ kind: 'build', at: { x, y }, unitId: option.id });

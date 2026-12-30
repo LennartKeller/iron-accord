@@ -29,6 +29,26 @@ describe('unload destination planning', () => {
     expect(snapshot(game)).toEqual(before);
   });
 
+  it('does not scout when a drop is previewed or cancelled under shroud', () => {
+    const { game, map, transport, player, enemy } = fixture();
+    map.getGameRules().setFogMode(GameEnums.Fog_OfShroud);
+    const tank = map.addUnit('LIGHT_TANK', enemy, 4, 1);
+    map.vision.update();
+    const before = snapshot(game);
+    expect(tank.isStealthed(player)).toBe(true);
+    expect(game.beginAction('ACTION_UNLOAD', transport, { x: 3, y: 1 }).kind).toBe('field');
+    expect(tank.isStealthed(player)).toBe(true);
+    game.cancelAction();
+    expect(snapshot(game)).toEqual(before);
+    expect(game.moveForUnload(transport, 3, 1)).toBe(true);
+    expect(tank.isStealthed(player)).toBe(true);
+    expect(game.cancelUnloadMove()).toBe(true);
+    expect(snapshot(game)).toEqual(before);
+    expect(game.beginAction('ACTION_UNLOAD', transport, { x: 3, y: 1 }).kind).toBe('field');
+    expect(game.provideField(2, 1).kind).toBe('done');
+    expect(tank.isStealthed(player)).toBe(false);
+  });
+
   it.each(['BRIDGE', 'BRIDGE1', 'BRIDGE2'])('rejects a boat destination on %s even when its origin is a beach', bridge => {
     const { map, game, transport } = fixture('LANDER', 'BEACH');
     expect(game.unloadTargets(transport, 0).length).toBeGreaterThan(0);

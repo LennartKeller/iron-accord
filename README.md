@@ -4,29 +4,59 @@ A touch-first, installable web reimplementation of [Commander Wars](https://gith
 (an Advance Wars clone). Commander Wars is vendored as a submodule at
 `ext/Commander_Wars` and used as the source of game logic, data and assets.
 
-The initial target is playing against the AI on phones, tablets and desktop
-browsers, with mouse support alongside touch.
+## Play
 
-Matches autosave on this device after completed actions and turns. Reload or reopen
-the game to resume, including mid-turn unit state and combat luck. The header shows
-whether saving succeeded; Settings has details. **New → Start** replaces the single
-saved match. Clearing browser storage removes it. Cancelled moves and combat previews
-do not change the save. AI purchase history survives; its turn planning is rebuilt
-from the restored board.
+- **Quick play** starts Crosspaths against the computer. You start with four
+  units on a small map. During a match, choose **New → Quick play → Start**.
+- **Maps** lets you browse all 570 boards. Star favourites, try one of seven
+  recommended maps, or combine player count, size, category, naval and
+  pre-deployed filters. Estimated length uses area, players and starting units.
+- **New** sets up the current map. Choose **Play computer** or **Pass & play**,
+  adjust seats and rules, then press **Start**. The browser remembers opponent,
+  controller and fog preferences. Maps keep their alliances and starting
+  balances by default. Switch to **Free for all** or enter common funds to
+  override them.
+- Use **Next** or **N** to cycle through ready units. When only production
+  remains, **Base** cycles through affordable sites and opens the build menu.
+  Tap an owned cannon or other special building to aim, review and confirm
+  its order. If a friendly unit is standing on it, open that unit's menu.
+- During computer turns, tap the speed button to cycle through **Normal**,
+  **Fast** and **Instant**. Settings remembers the choice. Tap the hit count
+  to review incoming fire, then a report row to locate a numbered impact.
+  Concealed attackers remain anonymous. The report lasts until you end the turn.
+- **Pass & play** can cover the board between players when every seat is human.
+  The next player taps **Reveal my turn** to see the position and any attacks.
+- **Coordinated (experimental)** combines attacks, makes space for captures and
+  adjusts reinforcements. **Commander Wars**, **Greedy** and **Planner** are
+  also available. See [AI design and match results](docs/coordinated-ai.md).
 
-The separate **Coordinated (experimental)** AI option tries ordered attacks by a
-small group, recalculating after each shot. Select it for an AI seat in **New**;
-the **Commander Wars** option remains available with its existing policy. See
-[coordination scope and validation](docs/coordinated-ai.md).
+## Saves and replays
 
-## Sharing a tablet
+Completed orders and turn changes autosave on this device. Reload to resume
+with the same combat luck. Opening a different map link previews it in setup.
+**Cancel** returns to the current match. **Start** replaces the autosave.
 
-Choose **New**, a two-player map and two human seats. **Pass & play** hides
-the board after End turn until the next player taps **Reveal my turn**.
-Incoming fire lists damage from enemy attacks and shows the firing unit and
-terrain when visible. Tap a row to locate the numbered impact site. The hit
-count reopens the report until your turn ends. Numbers mark the original
-tiles even if the surviving units move.
+Choose **Saves** to name a copy, update it, rename it, load it or delete it.
+The autosave uses local storage and named copies use IndexedDB. Clearing site
+data removes both. **Export save** downloads a playable JSON file. Importing
+one adds a separate copy. If the header reports **Position only**, save a
+named copy or export before reloading to keep the full recording. Settings
+explains the save indicator on small screens.
+
+**Watch replay** opens a separate board. Play, change speed, drag the timeline,
+tap a tile to inspect it, or step with the arrow keys. Hold Shift with an arrow
+to jump between turns. During a live human match the view follows the human
+seat. Finished matches and AI-only games allow switching perspectives. Use
+**Results** after a game to see spending, casualties, territory and key orders
+that jump directly into the replay. Older saves start recording on first resume.
+
+**Export replay** creates a view-only file. Import it through **Saves** to
+watch without replacing a game. In a shared recording of a finished match,
+choose **Results** to jump to the turning points. Playback requires compatible
+rules.
+
+**Both file types include hidden information.** Share after the game if
+secrecy matters.
 
 ## The core idea
 
@@ -52,13 +82,14 @@ ship silently wrong damage for that unit.
 | `src/scripts/` | Loading CW scripts: syntax repair, pluggable evaluator (Node `vm` / browser iframe) |
 | `src/host/` | TypeScript shim of the C++ host objects (`Unit`, `Terrain`, `Player`, `GameMap`, `GameRules`) |
 | `src/maps/` | QDataStream reader, `.map` deserializer, render-ready scene format |
-| `src/game/` | Bootstrap (Node + browser), pathfinding, turn state, action driving, snapshot |
+| `src/game/` | Bootstrap, pathfinding, rules, snapshots, saves and replay history |
 | `src/ai/` | Agent-agnostic layer: action space, observation tensors, step environment, and the heuristic agent |
 | `src/render/` | Canvas2D renderer, camera, sprite store with colour-table recolouring |
 | `src/input/` | Unified touch / mouse / pen pointer controls |
-| `web/` | App shell (dev harness and the eventual PWA) |
+| `src/ui/` | Shared feedback, visibility, controls and turn focus |
+| `web/` | Browser app, map picker, setup, save library, results, replay viewer and offline worker |
 | `tools/` | Offline build (`build-data.ts`) and diagnostics (`scan-maps.ts`) |
-| `test/` | Vitest suites |
+| `test/` | Vitest suites and Playwright browser checks |
 
 ## Deploying
 
@@ -73,21 +104,24 @@ nothing to switch on by hand. If your account or organisation blocks that, do it
 once under Settings → Pages → Source → GitHub Actions instead — the symptom of
 it being off is a successful build followed by the deploy failing with a 404.
 
-The site is a PWA: a manifest, icons and a service worker that precaches the
-shell, the script bundle and all 688 sprites (~1.5 MB), then caches map scenes
-as they are played. On iPad, Share → Add to Home Screen installs it and it runs
-offline after the first visit.
+The production service worker installs the page, hashed JavaScript and CSS,
+rules, sprites, colour tables, map index and seven recommended scenes. Wait for
+**Ready offline** in **Settings** before disconnecting. Other maps and sounds are cached
+on first use. Saves embed their own map. On iPad, use Share → Add to Home Screen.
 
 ## Commands
 
 ```bash
-npm run build:data    # 570 maps + 688 sprites -> 6.6 MB in data/
+npm run build:data    # build the assets and compare all 570 scenes with their source maps
 npm run dev           # dev server; open the printed URL
 npm test              # run the test suite
 npm run typecheck
 npx playwright install chromium  # one-time browser download
 npm run build
-npm run test:browser   # production desktop + mobile regression tests
+npm run test:browser   # desktop and phone Chromium, including offline relaunch
+# Optional WebKit tablet checks
+npx playwright install webkit
+TEST_WEBKIT=1 npm run test:browser -- --project=tablet
 npm run golden:check   # do the recorded games still reproduce? (also part of npm test)
 npm run golden:update  # accept a deliberate rules change and re-record them
 node tools/upstream-diff.ts test/fixtures/upstream/<game>.rec.gz   # compare with the real Commander Wars
@@ -122,17 +156,17 @@ fixes, validation, and remaining limitations.
 
 `build:data` must run before `dev` — it produces `data/`, which is the dev
 server's public directory, including `scripts.json` (the Commander Wars scripts,
-pre-repaired and in load order, 1.1 MB raw / 0.11 MB gzipped).
+pre-repaired and in load order).
 
-Deep-links, all handy for reproducing a board state or screenshotting one
-headlessly: `?map=<id>` picks a map, `?select=x,y` picks a unit up (or opens a
+For a reproducible fresh board, add `?new=1` to explicitly replace the autosave.
+With a valid save and no fresh-start flag, gameplay commands are ignored.
+On a fresh board, `?map=<id>` picks a map, `?select=x,y` picks a unit up (or opens a
 factory's build menu), `?to=x,y` walks it to a destination and opens the action
 menu, `?build=UNIT_ID` produces a unit at a selected building, `?do=ACTION_ID`
 performs an action instead of opening the menu, `?fog=1` starts with fog of war
 on, and `?ui=maps|setup|settings` opens a dialog on load. Maps in the `pre-deployed`
 category start with units on the field. Startup commands are removed from the URL
-after loading so a subsequent reload resumes the match. Use `?new=1` to explicitly
-start fresh.
+after loading so a subsequent reload resumes the match.
 
 Everything runs under bare `node` (no build step) — the code avoids TypeScript
 syntax that Node's type-stripping rejects, notably constructor parameter
@@ -142,16 +176,17 @@ properties.
 
 **Working**
 
-- 361 CW scripts load with zero errors; all 63 units and 51 weapons register.
+- The browser bundle includes 383 Commander Wars scripts.
 - `ACTION_FIRE.calcDamage` runs against the shim. 2,762 weapon/defender pairings
   reproduce the scripts' own `getBaseDamage` exactly.
 - Terrain defense with the HP-reduction malus matches `game/unit.cpp`.
-- All 570 bundled maps parse; every terrain, building and unit id across 261,539
-  tiles resolves to a real script.
+- All 570 bundled maps parse. The build compares each generated scene with
+  the source map and checks that all 261,539 tiles, 23,266 buildings and
+  5,823 units on the opening boards have artwork.
 - Terrain autotiling comes from running the Commander Wars terrain scripts
   (`getSurroundings` is ported), so sprite ids match the desktop client without
-  reimplementing the tiling rules. 99.94% of 375,983 sprite requests resolve,
-  using just 688 distinct sprites (190 KB).
+  reimplementing the tiling rules. The build ships 968 sprite sheets and skips
+  unavailable optional layers. Destroyed terrain updates on both maps.
 - Canvas2D renderer with player-colour recolouring, and pan / pinch-zoom /
   tap-select that works with touch, mouse and pen through one code path.
 - The scripts boot **in the browser** (hidden-iframe sandbox), so the rules
@@ -171,7 +206,7 @@ properties.
 - Fog of war: vision from units and owned buildings, shared between allies.
   Standard fog leaves the map layout and buildings visible and hides only enemy
   units; full shroud is a separate mode.
-- Victory when a player loses their HQ or runs out of forces.
+- Scripted victory conditions, including losing an HQ or running out of forces.
 - Status badges: HP digit on damaged units, plus low-fuel, low-ammo, capture and
   cargo markers, drawn with Commander Wars' own icons.
 - A map browser with search and player/size/category filters, and a game setup
@@ -200,27 +235,14 @@ properties.
   interface. Random-vs-random runs at ~12,000 steps/sec and is reproducible from
   a seed.
 
-**Not yet built**
+**Remaining gaps**
 
-- A stronger AI. The heuristic agent below is greedy and has no lookahead; the
-  environment already supports search and learned policies.
-- COs and CO powers, weather, and unit veterancy: unimplemented *features*
-  rather than bugs. Victory is also hand-written rather than driven by
-  `victoryrule.js`.
-- COs. The 90 CO scripts load, but `getBonusOffensive` / `getBonusDefensive`
-  omit their CO branches, and no CO powers or power meters are wired up.
-- Weather, and the victory-rule scripts (only the two standard conditions are
-  implemented, in TypeScript rather than from `victoryrule.js`).
-- Multi-step actions beyond production. Anything whose `getStepInputType` is a
-  marked-field selection other than Fire is unhandled.
-- The AI. `ext/Commander_Wars/ai/` is ~16k LOC of C++ and is *not* scriptable —
-  this is the one genuinely large rewrite, and the plan is to write a fresh AI
-  against this codebase's model rather than port it.
-- The PWA shell: manifest, service worker, offline precache.
-- Sprite animation. Sheets are parsed (`cols`/`rows` from res.xml) but only
-  frame 0 is drawn, so the sea and unit idle animations are static.
-- A sprite atlas. 688 individual PNGs are fine for dev; production should pack
-  them.
+- CO powers, power meters and most CO-specific bonuses.
+- Weather and full progression for unit veterancy.
+- Campaign events and scenario-specific scripts. Campaign maps are playable
+  as skirmishes.
+- Some artwork layers have no corresponding asset in the pinned sprite index.
+  The renderer uses the available layers. A sprite atlas could reduce requests.
 
 ## Notes for future work
 
@@ -408,12 +430,10 @@ caught every call site the moment they were separated.
 methods on it for replay bookkeeping. A missing name would throw mid-action and
 abandon the action half-applied, so it answers to anything with a no-op.
 
-**Teams default to the player index, not to what the file says.** `Player::m_team`
-defaults to 0 and most maps never write it, so a naive read makes every player an
-ally of every other — `Player::checkAlliance` compares teams only, so enemies
-stop blocking movement and nothing can be attacked. Commander Wars fixes this at
-game start (`gamemap.cpp:2996` does `getPlayer(i)->setTeam(i)`), and
-`loadIntoGameMap` does the same.
+**Team defaults depend on the map.** Many files leave every team at zero.
+In that case `loadIntoGameMap` assigns a team per seat. When the file
+distinguishes teams, the loader keeps its alliances. The setup screen gives
+the groups consecutive numbers, preserving which players are allied.
 
 **Sprites are scaled to tile width, not squashed to the tile.** `game/unit.cpp`
 does `setScale(imageSize / anim->getWidth())` and anchors bottom-centre, which is

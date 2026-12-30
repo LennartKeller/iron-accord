@@ -3,6 +3,7 @@ import type { Unit, Player, Building } from '../host/index.ts';
 import { computeMovementRange } from '../game/pathfinding.ts';
 import { threatenedTiles } from '../game/threat.ts';
 import type { Belief } from './belief.ts';
+import { isKnownBuilding } from './cw/visibility.ts';
 
 /**
  * Scoring primitives the heuristic agent reasons with.
@@ -63,11 +64,12 @@ export function buildThreatMap(game: Game, self: Player): ThreatMap {
     if (!self.isEnemy(player) || player.isDefeated) continue;
 
     for (const enemy of player.units) {
+      if (enemy.isStealthed(self)) continue;
       // Each enemy able to reach the tile contributes about one attack's worth.
       const contribution = TYPICAL_HIT * (enemy.getHp() / 10);
       // Shared with the range overlay the UI draws for a tapped enemy, so the
       // AI and the player are reading the same board.
-      for (const tile of threatenedTiles(map, enemy)) {
+      for (const tile of threatenedTiles(map, enemy, self)) {
         // A tile threatened by several units is worse than one threatened
         // once, so these accumulate — capped when read.
         threat[tile.y * map.width + tile.x] += contribution;
@@ -106,7 +108,7 @@ export function buildBeliefThreatMap(game: Game, self: Player, belief: Belief): 
     if (contribution <= 0.01) continue;
 
     if (known.seen) {
-      for (const tile of threatenedTiles(map, unit)) {
+      for (const tile of threatenedTiles(map, unit, self)) {
         threat[tile.y * map.width + tile.x] += contribution;
       }
       continue;
@@ -153,7 +155,7 @@ export function captureTargets(game: Game, self: Player): Array<{ x: number; y: 
   for (let y = 0; y < game.map.height; y++) {
     for (let x = 0; x < game.map.width; x++) {
       const building = game.map.getTerrain(x, y).getBuilding();
-      if (!building) continue;
+      if (!building || !isKnownBuilding(building, self)) continue;
       const owner = building.getOwner();
       if (owner === self) continue;
       if (owner !== null && !self.isEnemy(owner)) continue;

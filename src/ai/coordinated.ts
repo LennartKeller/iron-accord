@@ -2,6 +2,7 @@ import type { Agent } from './agent.ts';
 import type { ActionDescriptor } from './actions.ts';
 import type { GameEnvironment } from './environment.ts';
 import { NormalAi } from './cw/normalai.ts';
+import { claimObjective, reinforcements } from './coordinated-strategy.ts';
 import { planOffensive } from './coordinated-planner.ts';
 
 export interface CoordinatedAiOptions { seed?: number }
@@ -9,6 +10,7 @@ export interface CoordinatedAiOptions { seed?: number }
 interface PendingAttack {
   targetUid: number;
   actorUid: number;
+  objective?: { x: number; y: number };
   to: { x: number; y: number };
 }
 
@@ -33,7 +35,11 @@ export class CoordinatedAi implements Agent {
   private blockedTargets = new Set<number>();
 
   constructor(options: CoordinatedAiOptions = {}) {
-    this.fallback = new NormalAi({ seed: options.seed });
+    this.fallback = new NormalAi({ seed: options.seed, productionPriority: reinforcements });
+  }
+
+  rejectBuild(action: Extract<ActionDescriptor, { kind: 'build' }>): void {
+    this.fallback.rejectBuild(action);
   }
 
   beginTurn(env: GameEnvironment): void {
@@ -55,6 +61,7 @@ export class CoordinatedAi implements Agent {
     if (game.over) return null;
     if (this.day !== game.day || this.player !== game.currentPlayerIndex) this.beginTurn(env);
 
+    let breach: PendingAttack['objective'];
     const previous = this.pending;
     this.pending = null;
     if (previous) {
@@ -64,6 +71,7 @@ export class CoordinatedAi implements Agent {
       const target = game.map.getUnitByUid(previous.targetUid);
       // A rejected move or ambush must not repeatedly retry the same offensive.
       if (!committed) this.blockedTargets.add(previous.targetUid);
+      if (committed && !target) breach = previous.objective;
       if (committed && target && !target.isStealthed(game.currentPlayer)
         && game.currentPlayer.isEnemy(target.getOwner()) && this.searches < MAX_SEARCHES_PER_TURN) {
         this.searches++;
@@ -77,6 +85,8 @@ export class CoordinatedAi implements Agent {
     // Leave enough budget to re-evaluate a four-unit group's remaining shots.
     if (this.searches <= MAX_SEARCHES_PER_TURN - 4) {
       this.searches++;
+      const claim = claimObjective(game, breach);
+      if (claim) return claim;
       const plan = planOffensive(game, { excludedTargets: this.blockedTargets });
       if (plan) return this.issue(plan.targetUid, plan.actions[0]);
     }
@@ -85,7 +95,8 @@ export class CoordinatedAi implements Agent {
 
   private issue(targetUid: number, action: ActionDescriptor): ActionDescriptor {
     if (action.kind !== 'unit') throw new Error('Offensive planner returned a non-unit action');
-    this.pending = { targetUid, actorUid: action.uid, to: { ...action.to } };
+    this.pending = { targetUid, actorUid: action.uid, to: { ...action.to },
+      objective: action.target && { ...action.target } };
     return action;
   }
 
@@ -118,7 +129,10 @@ export class CoordinatedAi implements Agent {
     const to = pending.to as Record<string, unknown> | null;
     if (integer(pending.targetUid) && integer(pending.actorUid) && to && typeof to === 'object'
       && integer(to.x) && integer(to.y)) {
-      this.pending = { targetUid: pending.targetUid, actorUid: pending.actorUid, to: { x: to.x, y: to.y } };
+      const objective = pending.objective as Record<string, unknown> | null;
+      this.pending = { targetUid: pending.targetUid, actorUid: pending.actorUid, to: { x: to.x, y: to.y },
+        objective: objective && integer(objective.x) && integer(objective.y)
+          ? { x: objective.x, y: objective.y } : undefined };
     }
   }
 }
